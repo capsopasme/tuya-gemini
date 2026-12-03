@@ -67,6 +67,10 @@ public final class Scene {
         Art.potionItem(p, x, y, t);
         Art.cloakItem(p, x, y, t);
         Art.hole(p, x, y, 28, t);
+        Monster octo = new Monster();
+        octo.kind = Entities.M_OCTO;
+        octo.t = t;
+        Art.monster(p, octo, x, y, x, y - 50);
         fireball(x, y, 0, -500);
         RadialGradient g = Grad.glow(0xffffff);
         Grad.place(g, x, y, 30, 30);
@@ -77,7 +81,7 @@ public final class Scene {
         Hero h = tmpHero;
         boolean u3 = hero.use3d;
         hero.use3d = false; // 3D 着色器自己的画笔不吃全局透明度，菜单里本来就一直在画，不用预热
-        int[] states = {Hero.WINGS, Hero.DARKWINGS, Hero.DRAGON, Hero.JETPACK, Hero.PROPELLER, Hero.NORMAL};
+        int[] states = {Hero.WINGS, Hero.DARKWINGS, Hero.DRAGON, Hero.OCTOPUS, Hero.JETPACK, Hero.PROPELLER, Hero.NORMAL};
         for (int st : states) {
             h.fake(x, y, 1, -400, 1, t);
             h.state = st;
@@ -203,8 +207,9 @@ public final class Scene {
         float x = ix(d.px, d.x, a), y = ix(d.py, d.y, a);
         heroAt(d, x, y);
         if (d.state != Hero.BLACKHOLE && d.state != Hero.ABDUCTED) {
-            // 走到屏幕边缘时另一侧也画一份（飞翼张开时翅膀很宽，边距跟着放大）
-            float edge = d.state == Hero.DRAGON ? DragonArt.EDGE : (Hero.winged(d.state) ? 84 : 52) * HeroArt.HS;
+            // 走到屏幕边缘时另一侧也画一份（飞翼张开或章鱼触手伸展时边距跟着放大）
+            float edge = d.state == Hero.DRAGON ? DragonArt.EDGE
+                    : (Hero.winged(d.state) ? 84 : d.state == Hero.OCTOPUS ? 72 : 52) * HeroArt.HS;
             if (x < edge) heroAt(d, x + v.W, y);
             else if (x > v.W - edge) heroAt(d, x - v.W, y);
         }
@@ -387,16 +392,17 @@ public final class Scene {
         if (k <= 0 || d.state == Hero.DEAD) return;
         boolean dragon = d.state == Hero.DRAGON;
         boolean cloak = d.state == Hero.CLOAK;
+        boolean octo = d.state == Hero.OCTOPUS;
         boolean dark = d.state == Hero.DARKWINGS || cloak;
         boolean wings = dark || d.state == Hero.WINGS;
-        double t = clock * (dragon ? 2600 : dark ? 2100 : wings ? 1600 : 1100);
-        int n = dragon ? 19 : dark ? 13 : wings ? 11 : 7;
-        float span = dragon ? 15 : wings ? 12 : 13 * HeroArt.HS;
-        int col = dragon ? 0xff5a1e : cloak ? 0x3a4a8c : dark ? 0x8c46e6 : wings ? 0xc89628 : 0x466e6e;
+        double t = clock * (dragon ? 2600 : dark ? 2100 : wings ? 1600 : octo ? 1400 : 1100);
+        int n = dragon ? 19 : dark ? 13 : wings ? 11 : octo ? 9 : 7;
+        float span = dragon ? 15 : wings ? 12 : octo ? 11 : 13 * HeroArt.HS;
+        int col = dragon ? 0xff5a1e : cloak ? 0x3a4a8c : dark ? 0x8c46e6 : wings ? 0xc89628 : octo ? 0x2ab8c4 : 0x466e6e;
         if (dragon) y += 20;
         for (int i = 0; i < n; i++) {
             float lx = x + (i - (n - 1) / 2f) * span + (float) Math.sin(i * 12.9) * 4;
-            float len = (dragon ? 70 : dark ? 52 : wings ? 40 : 26) + ((i * 37) % 22);
+            float len = (dragon ? 70 : dark ? 52 : wings ? 40 : octo ? 34 : 26) + ((i * 37) % 22);
             float off = (float) ((t + i * 53) % 70);
             pen.line(lx, y + 4 + off, lx, y + 4 + off + len, Pen.rgba(col, 0.32f * k * (1 - off / 70)), 2);
         }

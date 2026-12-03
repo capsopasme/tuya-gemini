@@ -185,12 +185,127 @@ public final class HeroArt {
     }
 
     // ---------- 飞翼：两只大翅膀长在背后 ----------
-    private RadialGradient wingGlowGold, wingGlowDark;
-    private final RadialGradient[] shieldGrad = new RadialGradient[5];
-    private static final int[] SHIELD_EDGE = {0x73ffe278, 0x73a050ff, 0x80ff6e96, 0x80ff6a2a, 0x80a8d0ff};
-    private static final int[] SHIELD_DASH = {0xe6f0be32, 0xf2be82ff, 0xf2ff7aa0, 0xf2ffb04a, 0xf2e8f4ff};
+    private RadialGradient wingGlowGold, wingGlowDark, octoGlow, octoCrownGrad;
+    private final RadialGradient[] shieldGrad = new RadialGradient[6];
+    private static final int[] SHIELD_EDGE = {0x73ffe278, 0x73a050ff, 0x80ff6e96, 0x80ff6a2a, 0x80a8d0ff, 0x8046e6d8};
+    private static final int[] SHIELD_DASH = {0xe6f0be32, 0xf2be82ff, 0xf2ff7aa0, 0xf2ffb04a, 0xf2e8f4ff, 0xf27ef7ee};
     private static final DashPathEffect DASH_RING = new DashPathEffect(new float[]{5, 7}, 0);
     private static final DashPathEffect DASH_SHIELD = new DashPathEffect(new float[]{7, 5}, 0);
+
+    // 章鱼之力触手参数：{根部x, 中段x偏移, 末端x, 末端y偏移, 相位, 线宽, 颜色}
+    private static final float[][] HERO_OCTO_TENT = {
+            {11, 34, 44, 42, 0.0f, 10.2f},
+            {8, 22, 27, 57, 0.9f, 9.2f},
+            {4, 10, 12, 64, 1.8f, 8.2f},
+    };
+    private static final int[] HERO_OCTO_COL = {0xffe83a58, 0xffd1264a, 0xffff5f74};
+
+    /** 章鱼之力（背后）：海蓝珊瑚能量光晕 + 六条有力划水推进的吸盘触手 */
+    void octopusBack(Hero d, Geom g) {
+        Canvas c = p.c;
+        float T = (float) C.OCTO_T;
+        float left = T - (float) d.stateT;
+        float speed = left < 0.8f ? lerp(7, 15, clamp(left / 0.8f, 0, 1)) : 15;
+        float t = (float) d.t;
+        float open = clamp((float) d.stateT / 0.18f, 0, 1);
+        float r = 58 * (0.6f + 0.4f * open);
+        if (octoGlow == null)
+            octoGlow = Grad.radial(0, 0, 1, new int[]{0x8c5ef2e6, 0x40ff6478, 0x00ff6478}, new float[]{0, 0.52f, 1});
+        Grad.place(octoGlow, 0, g.by + 8, r, r);
+        p.circleShader(0, g.by + 8, r, octoGlow, 1);
+
+        // 向下喷射的水流柱
+        float jetLen = (48 + 14 * (float) Math.sin(t * speed * 1.3f)) * open;
+        Path jet = p.begin();
+        jet.moveTo(-12 * open, g.by + 12);
+        jet.quadTo(-18 * open, g.by + 12 + jetLen * 0.6f, 0, g.by + 16 + jetLen);
+        jet.quadTo(18 * open, g.by + 12 + jetLen * 0.6f, 12 * open, g.by + 12);
+        jet.close();
+        p.fill(jet, 0x557ef7ee);
+
+        // 三对对称触手：像章鱼喷水推进那样节奏性地外张再向内合拢
+        float ph = t * speed;
+        float lenK = 0.35f + 0.65f * open;
+        for (int i = 0; i < HERO_OCTO_TENT.length; i++) {
+            float[] tc = HERO_OCTO_TENT[i];
+            float sw = (float) Math.sin(ph - tc[4]);
+            float cw = (float) Math.cos(ph - tc[4]);
+            for (int s = -1; s <= 1; s += 2) {
+                float rx = s * tc[0] * g.sxB;
+                float ry = g.by + 8 * g.syB;
+                float cx = s * (tc[1] + sw * 13) * lenK;
+                float cy = ry + (tc[3] * 0.52f - cw * 5) * lenK;
+                float tx = s * (tc[2] + sw * 15) * lenK;
+                float ty = ry + (tc[3] + cw * 7) * lenK;
+                Path tp = p.begin();
+                tp.moveTo(rx, ry);
+                tp.quadTo(cx, cy, tx, ty);
+                float lw = tc[5] * (0.65f + 0.35f * open);
+                p.stroke(tp, INK, lw);
+                p.stroke(tp, HERO_OCTO_COL[i], lw * 0.58f);
+                // 内侧发光吸盘
+                for (int k = 1; k <= 3; k++) {
+                    float u = k * 0.27f;
+                    float iu = 1 - u;
+                    float sx = iu * iu * rx + 2 * iu * u * cx + u * u * tx;
+                    float sy = iu * iu * ry + 2 * iu * u * cy + u * u * ty;
+                    p.circle(sx, sy, (2.3f - k * 0.3f) * open, k == 2 ? 0xff9efcf2 : 0xffffd2ca);
+                }
+            }
+        }
+    }
+
+    /** 章鱼之力（前景）：扣在头顶手臂上的章鱼灵冠 + 绕身漂浮的海蓝水泡 */
+    void octopusFront(Hero d, Geom g) {
+        Canvas c = p.c;
+        float t = (float) d.t;
+        float open = clamp((float) d.stateT / 0.2f, 0, 1);
+        float hx = g.top[0], hy = g.top[1] - 2;
+        float flap = (float) Math.sin(t * 14) * 0.32f;
+        float k = Math.max(0.05f, open);
+        c.save();
+        c.translate(hx, hy);
+        c.scale(k, k);
+        // 两只小耳鳍
+        for (int s = -1; s <= 1; s += 2) {
+            c.save();
+            c.translate(s * 10, -7);
+            c.rotate(deg(s * (-0.25f + flap)));
+            p.ovalInk(s * 3.5f, 0, 5.2f, 2.8f, 0xfff0586c, 1.6f);
+            c.restore();
+        }
+        // 章鱼冠帽
+        Path cap = p.begin();
+        cap.moveTo(-12, 1);
+        cap.cubicTo(-14, -10, -8, -17, 0, -17);
+        cap.cubicTo(8, -17, 14, -10, 12, 1);
+        cap.quadTo(0, 3.5f, -12, 1);
+        cap.close();
+        if (octoCrownGrad == null)
+            octoCrownGrad = Grad.conical(-4, -10, 2, 0, -6, 18, new int[]{0xffff987c, 0xffe83a58, 0xff9b1942}, new float[]{0, 0.55f, 1});
+        p.fillShader(cap, octoCrownGrad, 1);
+        p.stroke(cap, INK, 1.9f);
+        // 帽檐海蓝光点与高光
+        p.circle(0, -6, 2.4f, 0xff7ef7ee);
+        p.circle(-5.5f, -3.5f, 1.5f, 0xcc9efcf2);
+        p.circle(5.5f, -3.5f, 1.5f, 0xcc9efcf2);
+        p.ovalFill(-4.5f, -11.5f, 3.2f, 1.6f, 0xb3ffffff);
+        c.restore();
+
+        // 绕身旋转的三颗海蓝水泡
+        c.save();
+        c.translate(0, g.by);
+        c.rotate(deg(0.28f));
+        for (int i = 0; i < 3; i++) {
+            float a = t * 5.2f + (i * TAU) / 3;
+            float depth = 0.45f + 0.55f * (0.5f + 0.5f * (float) Math.sin(a));
+            float bx = (float) Math.cos(a) * 35, by = (float) Math.sin(a) * 11;
+            float br = (2.4f + 1.8f * depth) * open;
+            p.circle(bx, by, br, Pen.rgba(0x7ef7ee, 0.35f * depth));
+            p.circleStroke(bx, by, br, Pen.rgba(0xffffff, 0.85f * depth), 1.3f);
+        }
+        c.restore();
+    }
 
     void wings(Hero d, Geom g, boolean dark) {
         Canvas c = p.c;
@@ -416,6 +531,7 @@ public final class HeroArt {
         if (hasLean) c.concat(lean);
 
         if (Hero.winged(st)) wings(d, g, st == Hero.DARKWINGS);
+        if (st == Hero.OCTOPUS) octopusBack(d, g);
         if (d.shield > 0 && st == Hero.NORMAL) shield(d, g);
 
         if (use3d && h3 != null && h3.ok()) {
@@ -436,6 +552,7 @@ public final class HeroArt {
             body2d(d, g);
         }
         if (st == Hero.DARKWINGS) darkFront(d, g);
+        if (st == Hero.OCTOPUS) octopusFront(d, g);
 
         // 喷气背包：两个油罐绑在肚子两侧，火焰朝下喷
         if (st == Hero.JETPACK) {

@@ -10,7 +10,7 @@ public final class Entities {
     public static final int I_SPRING = 0, I_TRAMP = 1, I_PROP = 2, I_JET = 3, I_WINGS = 4, I_DARK = 5,
             I_LIFE = 6, I_LUCK = 7, I_DRAGON = 8, I_CLOAK = 9;
     // 怪物
-    public static final int M_BLOB = 0, M_FLYER = 1, M_UFO = 2;
+    public static final int M_BLOB = 0, M_FLYER = 1, M_UFO = 2, M_OCTO = 3;
 
     static final double[][] ITEM_SIZE = {
             {18, 14}, // spring

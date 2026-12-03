@@ -24,6 +24,10 @@ public final class C {
     public static final double PROP_T = 2.7;
     public static final double JET_V = 820;
     public static final double JET_T = 3.6;
+    public static final double OCTO_V = 1150; // 章鱼之力：踩到章鱼怪后继承，飞行约 2500 分（5000px）
+    public static final double OCTO_T = 4.55;
+    public static final double OCTO_VX = 1.2;
+    public static final double OCTO_SHIELD_T = 1.2;
     public static final double WING_V = 1350; // 飞翼：比喷气背包快六成、飞得更久，一路撞碎怪物，无视黑洞和 UFO
     public static final double WING_T = 5.2;
     public static final double WING_VX = 1.25;
@@ -79,12 +83,12 @@ public final class C {
     public static final double[] CHILL_PROP = {250, 0.04};
     public static final double[] CHILL_TRAMP = {0, 0.05};
     public static final double[] CHILL_SPRING = {0, 0.13};
-    // 越往后高级道具越难爆：概率 × 1 / (1 + (分数 - 出现分数) / LATE_HALF)，最低降到 LATE_FLOOR。
-    // 分数每多 LATE_HALF，概率就再降一档（多 1 倍 LATE_HALF 剩一半，多 3 倍剩四分之一）
-    public static final double LATE_HALF = 12000;
-    public static final double LATE_HALF_LIFE = 8000; // 生命果实降得更快
-    public static final double LATE_HALF_LUCK = 24000; // 幸运果实降得慢：后期想爆传说道具主要靠它
-    public static final double LATE_HALF_JET = 24000;
+    // 越往后高级道具越难爆：概率 × 1 / (1 + ((分数 - 出现分数) / LATE_HALF)^2)，最低降到 LATE_FLOOR。
+    // 平方曲线前期掉得很缓（5 万分仍有八成多），玩到 12 万分左右降到一半开始感到稀有，22 万分后触底
+    public static final double LATE_HALF = 110000;
+    public static final double LATE_HALF_LIFE = 75000; // 生命果实降得更快
+    public static final double LATE_HALF_LUCK = 180000; // 幸运果实降得慢：后期想爆传说道具主要靠它
+    public static final double LATE_HALF_JET = 180000;
     public static final double LATE_FLOOR = 0.2;
     public static final double CHILL_HAZARD_FROM = 2000;
     public static final double CHILL_HAZARD_GAP = 1700;

@@ -691,8 +691,16 @@ final class Art {
     }
 
     // ---------- 怪物 ----------
-    private static RadialGradient blobGrad, flyerGrad;
+    private static RadialGradient blobGrad, flyerGrad, octoGrad, octoAura;
     private static LinearGradient ufoBeam, ufoBody;
+    private static final float[][] OCTO_TENT = {
+            {-17, -28, 25, 0.0f},
+            {-11, -18, 29, 1.1f},
+            {-4, -6, 27, 2.2f},
+            {4, 6, 27, 3.3f},
+            {11, 18, 29, 4.4f},
+            {17, 28, 25, 5.5f},
+    };
 
     static void monster(Pen p, Monster m, float x, float y, float heroX, float heroY) {
         Canvas c = p.c;
@@ -757,6 +765,92 @@ final class Art {
                 path.lineTo(s * 12, 21);
             }
             p.stroke(path, INK, 2);
+        } else if (m.kind == Entities.M_OCTO) {
+            // 章鱼怪：珊瑚红圆脑袋 + 两只小耳鳍 + 六条摆动的吸盘触手 + 淡淡海蓝能量光晕（提示踩头顶可继承章鱼之力）
+            float swim = (float) Math.sin(mt * 4.8f);
+            float sq = 1 + 0.06f * swim;
+            if (!m.dead) {
+                if (octoAura == null)
+                    octoAura = Grad.radial(0, 0, 36, new int[]{0x755ef2e6, 0x2cff6b7a, 0x00ff6b7a}, new float[]{0.08f, 0.58f, 1});
+                p.circleShader(0, -2, 36, octoAura, 0.72f + 0.28f * (float) Math.sin(mt * 4.2f));
+                // 身边冒出的小水泡
+                for (int i = 0; i < 3; i++) {
+                    float u = (mt * 0.65f + i * 0.33f) % 1;
+                    float bx = (i - 1) * 18 + (float) Math.sin(mt * 3.5f + i * 2.1f) * 4;
+                    float by = 8 - u * 36;
+                    float br = (1.6f + i * 0.35f) * (1 - u * 0.4f);
+                    p.circleStroke(bx, by, br, Pen.rgba(0x7ef7ee, 0.85f * (1 - u)), 1.1f);
+                }
+            }
+            // 六条摆动的触手（外层墨线 + 内层珊瑚红 + 奶油色小吸盘）
+            for (int i = 0; i < OCTO_TENT.length; i++) {
+                float[] tc = OCTO_TENT[i];
+                float rx = tc[0], tx0 = tc[1], ty = tc[2], ph = tc[3];
+                float w1 = (float) Math.sin(mt * 5.2f + ph) * 5.5f;
+                float w2 = (float) Math.cos(mt * 5.2f + ph) * 3.2f;
+                float cx = (rx + tx0) * 0.52f + w1 * 0.7f;
+                float cy = 15 + (ty - 15) * 0.45f;
+                float tx = tx0 + w1;
+                float ty1 = ty + w2;
+                Path tp = p.begin();
+                tp.moveTo(rx, 7);
+                tp.quadTo(cx, cy, tx, ty1);
+                boolean outer = i == 0 || i == 5;
+                p.stroke(tp, INK, outer ? 8.0f : 7.2f);
+                p.stroke(tp, flash ? 0xffffffff : (i % 2 == 0 ? 0xffe63e58 : 0xffcc2848), outer ? 4.4f : 3.8f);
+                if (!flash) {
+                    // 两个小吸盘沿着曲线中段和近尖端
+                    float sx1 = 0.25f * rx + 0.5f * cx + 0.25f * tx;
+                    float sy1 = 0.25f * 7 + 0.5f * cy + 0.25f * ty1;
+                    float sx2 = 0.0625f * rx + 0.375f * cx + 0.5625f * tx;
+                    float sy2 = 0.0625f * 7 + 0.375f * cy + 0.5625f * ty1;
+                    p.circle(sx1, sy1, 1.7f, 0xffffcec6);
+                    p.circle(sx2, sy2, 1.35f, 0xffffcec6);
+                }
+            }
+            // 脑袋和小耳鳍随游动做弹性拉伸
+            c.save();
+            c.scale(1 / sq, sq);
+            for (int s = -1; s <= 1; s += 2) {
+                c.save();
+                c.translate(s * 19, -11);
+                c.rotate(deg(s * (-0.3f + swim * 0.35f)));
+                p.ovalInk(s * 4.5f, 0, 7.2f, 4.0f, flash ? 0xffffffff : 0xfff0586c, 1.8f);
+                c.restore();
+            }
+            Path head = p.begin();
+            head.moveTo(0, -24);
+            head.cubicTo(-19, -24, -25, -10, -22, 4);
+            head.cubicTo(-20, 12, -12, 14, 0, 13.5f);
+            head.cubicTo(12, 14, 20, 12, 22, 4);
+            head.cubicTo(25, -10, 19, -24, 0, -24);
+            head.close();
+            if (octoGrad == null)
+                octoGrad = Grad.conical(-7, -14, 3, 0, -4, 28, new int[]{0xffff9478, 0xffe83a58, 0xff9b1942}, new float[]{0, 0.55f, 1});
+            if (flash) p.fill(head, 0xffffffff);
+            else p.fillShader(head, octoGrad, 1);
+            p.stroke(head, INK, 2.3f);
+            if (!flash) {
+                // 额头高光与发光海蓝斑点
+                c.save();
+                c.rotate(-26, -10, -14);
+                p.ovalFill(-10, -14, 5.2f, 2.5f, 0xb8ffffff);
+                c.restore();
+                p.circle(-3.5f, -17.5f, 1.5f, 0x99ffffff);
+                p.circle(11.5f, -12, 2.5f, 0xa86ef7ec);
+                p.circle(15.5f, -6.5f, 1.7f, 0x906ef7ec);
+                p.circle(-14.5f, -6.5f, 1.9f, 0x906ef7ec);
+                p.ovalFill(-15, 4.5f, 3.0f, 1.8f, 0x66ff9eb0);
+                p.ovalFill(15, 4.5f, 3.0f, 1.8f, 0x66ff9eb0);
+            }
+            eye(p, -8.5f, -1.5f, 6.4f, lookX, lookY);
+            eye(p, 8.5f, -1.5f, 6.4f, lookX, lookY);
+            // 略带调皮的眉毛 + 嘟嘟章鱼嘴
+            p.line(-14.2f, -9.2f, -4.5f, -7.0f, INK, 2.1f);
+            p.line(14.2f, -9.2f, 4.5f, -7.0f, INK, 2.1f);
+            p.ovalInk(0, 7.5f, 4.0f, 2.9f, 0xff5a1228, 1.6f);
+            p.circle(-1.2f, 6.8f, 0.9f, 0x80ff9eb0);
+            c.restore();
         } else {
             // UFO：光束先画
             if (!m.dead) {

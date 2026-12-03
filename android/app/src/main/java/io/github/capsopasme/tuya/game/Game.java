@@ -207,6 +207,11 @@ public final class Game {
             m.h = 36;
             m.hp = 2;
             m.vx = (rng.next() < 0.5 ? -1 : 1) * rand(50, 90);
+        } else if (kind == M_OCTO) {
+            m.w = 60;
+            m.h = 46;
+            m.hp = 2; // 防御力比 UFO（3）弱，踩到头顶则继承章鱼之力
+            m.vx = (rng.next() < 0.5 ? -1 : 1) * rand(35, 65);
         } else {
             m.w = 74;
             m.h = 34;
@@ -220,8 +225,8 @@ public final class Game {
         while (topY > limitY) genRow();
     }
 
-    private static final int K_HOLE = 3;
-    private final int[] kinds = new int[5];
+    private static final int K_HOLE = 4;
+    private final int[] kinds = new int[6];
 
     public void genRow() {
         double prevTop = topY;
@@ -242,6 +247,7 @@ public final class Game {
             int nk = 0;
             kinds[nk++] = M_BLOB;
             if (sc > 2200) kinds[nk++] = M_FLYER;
+            if (sc > 2500) kinds[nk++] = M_OCTO;
             if (sc > 3200) kinds[nk++] = M_UFO;
             if (sc > 3800) {
                 kinds[nk++] = K_HOLE;
@@ -275,42 +281,42 @@ public final class Game {
             double r2 = rng.next();
             double pdr, pc, pd, pw, pl, pk, pj, pp, pt, ps;
             boolean lucky = luckAt(y);
-            // 幸运果实：传说道具（飞龙、暗夜斗篷、紫黑飞翼、飞翼）出现的门槛减半、概率翻好几倍，基础道具大幅减少
-            double th = lucky ? 0.5 : 1;
+            // 幸运果实：时长只有 12.5 秒，所以生效期间把传说道具门槛大幅拉低（四分之一）、爆率大幅抬高并缓和后期衰减，基础道具压到极低
+            double th = lucky ? 0.25 : 1;
             if (chill) {
-                pdr = itemP(sc, C.CHILL_DRAGON[0] * th, C.CHILL_DRAGON[1], C.LATE_HALF);
-                pc = itemP(sc, C.CHILL_CLOAK[0] * th, C.CHILL_CLOAK[1], C.LATE_HALF);
-                pl = itemP(sc, C.CHILL_LIFE[0] * th, C.CHILL_LIFE[1], C.LATE_HALF_LIFE);
-                pk = itemP(sc, C.CHILL_LUCK[0], C.CHILL_LUCK[1], C.LATE_HALF_LUCK);
-                pd = itemP(sc, C.CHILL_DARK[0] * th, C.CHILL_DARK[1], C.LATE_HALF);
-                pw = itemP(sc, C.CHILL_WINGS[0] * th, C.CHILL_WINGS[1], C.LATE_HALF);
-                pj = itemP(sc, C.CHILL_JET[0], C.CHILL_JET[1], C.LATE_HALF_JET);
+                pdr = itemP(sc, C.CHILL_DRAGON[0] * th, C.CHILL_DRAGON[1], C.LATE_HALF, lucky);
+                pc = itemP(sc, C.CHILL_CLOAK[0] * th, C.CHILL_CLOAK[1], C.LATE_HALF, lucky);
+                pl = itemP(sc, C.CHILL_LIFE[0] * th, C.CHILL_LIFE[1], C.LATE_HALF_LIFE, lucky);
+                pk = itemP(sc, C.CHILL_LUCK[0], C.CHILL_LUCK[1], C.LATE_HALF_LUCK, false);
+                pd = itemP(sc, C.CHILL_DARK[0] * th, C.CHILL_DARK[1], C.LATE_HALF, lucky);
+                pw = itemP(sc, C.CHILL_WINGS[0] * th, C.CHILL_WINGS[1], C.LATE_HALF, lucky);
+                pj = itemP(sc, C.CHILL_JET[0] * th, C.CHILL_JET[1], C.LATE_HALF_JET, lucky);
                 pp = sc > C.CHILL_PROP[0] ? C.CHILL_PROP[1] : 0;
                 pt = sc > C.CHILL_TRAMP[0] ? C.CHILL_TRAMP[1] : 0;
                 ps = sc > C.CHILL_SPRING[0] ? C.CHILL_SPRING[1] : 0;
             } else {
-                pdr = itemP(sc, 7000 * th, 0.0016, C.LATE_HALF); // 变身药剂：7000 分以后才会出现，最稀有
-                pc = itemP(sc, 6000 * th, 0.0019, C.LATE_HALF); // 暗夜斗篷：6000 分以后
-                pl = itemP(sc, 2500 * th, 0.0005, C.LATE_HALF_LIFE); // 生命果实：很稀有
-                pk = itemP(sc, 600, 0.0028, C.LATE_HALF_LUCK); // 幸运果实
-                pd = itemP(sc, 5000 * th, 0.0025, C.LATE_HALF); // 紫黑飞翼：5000 分以后才会出现
-                pw = itemP(sc, 3500 * th, 0.0035, C.LATE_HALF); // 飞翼：3500 分以后才会出现
-                pj = itemP(sc, 2500, 0.006, C.LATE_HALF_JET);
+                pdr = itemP(sc, 7000 * th, 0.0016, C.LATE_HALF, lucky); // 变身药剂：7000 分以后才会出现，最稀有
+                pc = itemP(sc, 6000 * th, 0.0019, C.LATE_HALF, lucky); // 暗夜斗篷：6000 分以后
+                pl = itemP(sc, 2500 * th, 0.0005, C.LATE_HALF_LIFE, lucky); // 生命果实：很稀有
+                pk = itemP(sc, 600, 0.0028, C.LATE_HALF_LUCK, false); // 幸运果实
+                pd = itemP(sc, 5000 * th, 0.0025, C.LATE_HALF, lucky); // 紫黑飞翼：5000 分以后才会出现
+                pw = itemP(sc, 3500 * th, 0.0035, C.LATE_HALF, lucky); // 飞翼：3500 分以后才会出现
+                pj = itemP(sc, 2500 * th, 0.006, C.LATE_HALF_JET, lucky);
                 pp = sc > 1200 ? 0.012 : 0;
                 pt = sc > 700 ? 0.016 : 0;
                 ps = 0.06;
             }
             if (lucky) {
-                pdr *= 6;
-                pc *= 5;
-                pd *= 5;
-                pw *= 5;
-                pl *= 1.5;
+                pdr *= 16;
+                pc *= 14;
+                pd *= 14;
+                pw *= 13;
+                pl *= 4;
                 pk = 0;
-                pj *= 1.6;
-                pp *= 0.3;
-                pt *= 0.3;
-                ps *= 0.3;
+                pj *= 2.5;
+                pp *= 0.15;
+                pt *= 0.15;
+                ps *= 0.15;
             }
             int it = -1;
             double acc = 0;
@@ -345,10 +351,13 @@ public final class Game {
         lastX = x;
     }
 
-    /** 道具概率：分数没到 from 时为 0；到了以后是 p，越往后越低（见 C.LATE_HALF） */
-    static double itemP(double sc, double from, double p, double half) {
+    /** 道具概率：分数没到 from 时为 0；到了以后按 1 / (1 + ((sc - from) / half)^2) 随分数递减，幸运果实生效时同时缓和后期衰减 */
+    static double itemP(double sc, double from, double p, double half, boolean lucky) {
         if (sc <= from) return 0;
-        return p * Math.max(C.LATE_FLOOR, 1 / (1 + (sc - from) / half));
+        double u = (sc - from) / half;
+        double k = Math.max(C.LATE_FLOOR, 1 / (1 + u * u));
+        if (lucky) k = Math.sqrt(k);
+        return p * k;
     }
 
     /** 这一行（世界坐标 y）生成时幸运果实是否生效 */
@@ -432,7 +441,8 @@ public final class Game {
 
         // 水平方向
         if (st == NORMAL || fly) {
-            double vk = st == WINGS ? C.WING_VX : st == DARKWINGS ? C.DARK_VX : st == DRAGON ? C.DRAGON_VX : st == CLOAK ? C.CLOAK_VX : 1;
+            double vk = st == WINGS ? C.WING_VX : st == DARKWINGS ? C.DARK_VX : st == DRAGON ? C.DRAGON_VX
+                    : st == CLOAK ? C.CLOAK_VX : st == OCTOPUS ? C.OCTO_VX : 1;
             double target = axis * C.MAX_VX * vk;
             double a = C.ACCEL * vk * (st == CLOAK ? C.CLOAK_ACCEL : 1) * dt;
             d.vx += clamp(target - d.vx, -a, a);
@@ -462,23 +472,27 @@ public final class Game {
             boolean dark = st == DARKWINGS;
             boolean dragon = st == DRAGON;
             boolean cloak = st == CLOAK;
+            boolean octo = st == OCTOPUS;
             boolean wings = winged(st);
-            double T = prop ? C.PROP_T : dragon ? C.DRAGON_T : cloak ? C.CLOAK_T : dark ? C.DARK_T : wings ? C.WING_T : C.JET_T;
-            double V = prop ? C.PROP_V : dragon ? C.DRAGON_V : cloak ? C.CLOAK_V : dark ? C.DARK_V : wings ? C.WING_V : C.JET_V;
-            double ramp = wings || dragon || cloak ? 1 : 0.7; // 最后这段时间慢慢减速
+            double T = prop ? C.PROP_T : dragon ? C.DRAGON_T : cloak ? C.CLOAK_T : dark ? C.DARK_T : wings ? C.WING_T
+                    : octo ? C.OCTO_T : C.JET_T;
+            double V = prop ? C.PROP_V : dragon ? C.DRAGON_V : cloak ? C.CLOAK_V : dark ? C.DARK_V : wings ? C.WING_V
+                    : octo ? C.OCTO_V : C.JET_V;
+            double ramp = wings || dragon || cloak ? 1 : octo ? 0.8 : 0.7; // 最后这段时间慢慢减速
             double left = T - d.stateT;
             double tv = -(left > ramp ? V : lerp(250, V, Math.max(0, left) / ramp));
             if (dragon && d.stateT < C.DRAGON_HOVER) tv = -160;
-            double acc = dragon ? 5600 : cloak ? 5200 : dark ? 4600 : wings ? 3600 : 2600;
+            double acc = dragon ? 5600 : cloak ? 5200 : dark ? 4600 : wings ? 3600 : octo ? 3400 : 2600;
             d.vy += clamp(tv - d.vy, -acc * dt, acc * dt);
             d.y += d.vy * dt;
             whirT -= dt;
             if (whirT <= 0) {
-                whirT = dragon ? 0.26 : cloak ? 0.34 : dark ? 0.17 : wings ? 0.2 : 0.16;
-                sfx(prop ? Snd.PROP : dragon ? Snd.DRAGONFLAP : cloak ? Snd.WHOOSH : dark ? Snd.DARKFLAP : wings ? Snd.FLAP : Snd.JET);
+                whirT = dragon ? 0.26 : cloak ? 0.34 : dark ? 0.17 : wings ? 0.2 : octo ? 0.22 : 0.16;
+                sfx(prop ? Snd.PROP : dragon ? Snd.DRAGONFLAP : cloak ? Snd.WHOOSH : dark ? Snd.DARKFLAP : wings ? Snd.FLAP
+                        : octo ? Snd.OCTOJET : Snd.JET);
             }
-            if (wings) ghostT = Math.max(ghostT, 0.05);
-            if (wings || dragon || cloak) smash();
+            if (wings || octo) ghostT = Math.max(ghostT, 0.05);
+            if (wings || dragon || cloak || octo) smash();
             if (dragon) dragonBreath(dt, left);
             if (left <= 0) {
                 d.state = NORMAL;
@@ -505,10 +519,17 @@ public final class Game {
                     if (dark) darkEndFx();
                     else wingEndFx();
                     sfx(dark ? Snd.DARKFLAP : Snd.FLAP);
+                } else if (octo) {
+                    // 章鱼之力散去：触手最后奋力一蹬，留下一段海蓝护盾
+                    d.shield = C.OCTO_SHIELD_T;
+                    d.shieldKind = SHIELD_OCTO;
+                    bounce(C.JUMP_V * 1.05, 1.4);
+                    octoEndFx();
+                    sfx(Snd.OCTOJET);
                 }
                 // 道具用完：接下来的下落是慢慢飘下来的
                 d.glide = C.GLIDE_T;
-                d.glideCol = cloak ? GL_MOON : dark ? GL_DARK : wings ? GL_GOLD : prop ? GL_SKY : GL_FIRE;
+                d.glideCol = cloak ? GL_MOON : octo ? GL_OCTO : dark ? GL_DARK : wings ? GL_GOLD : prop ? GL_SKY : GL_FIRE;
             }
         } else if (st == DEAD) {
             d.vy = Math.min(d.vy + C.GRAVITY * dt, 1300);
@@ -795,7 +816,7 @@ public final class Game {
         f.d.copyFrom(dd);
         f.x = dd.x;
         f.y = dd.y;
-        f.col = dd.state == DARKWINGS ? 0xa46bff : dd.state == WINGS ? 0xffe07a : 0xb6f783;
+        f.col = dd.state == DARKWINGS ? 0xa46bff : dd.state == WINGS ? 0xffe07a : dd.state == OCTOPUS ? 0x5ef2e6 : 0xb6f783;
         f.life = dd.state == DARKWINGS ? 0.26 : 0.3;
         addFx(f);
     }
@@ -840,6 +861,20 @@ public final class Game {
             burst(x, y, 12, 0, 0, TAU, 140, 400, 300, 1.4, 2.5, 5.5, 0.4, 0.7, 10, SH_SD, MOON_COLS);
             popText(x, y - 26, "破!", 26, 0x1b1f3a, 0, 0.8);
             shake = Math.max(shake, 5);
+            return;
+        }
+        if (dd.state == OCTOPUS) {
+            // 章鱼之力撞上去：海墨和水泡一起炸开
+            for (int i = 0; i < 6; i++) {
+                double a = rnd() * TAU, sp = 70 + rnd() * 150;
+                ink(x, y, Math.cos(a) * sp, Math.sin(a) * sp, 9 + rnd() * 9, OCTO_INK_COLS[i % 3], 0.45 + rnd() * 0.25, 0.5 + rnd() * 0.3, 0);
+            }
+            shockwave(x, y, 400, 4.5, 0x46e6d8, 1, 0.34, 0);
+            shockwave(x, y, 290, 2.5, 0xff6b7a, 1, 0.3, 0.04);
+            glow(x, y, 48, 0x5ef2e6, 0.2, 0);
+            burst(x, y, 12, 0, 0, TAU, 120, 360, 450, 1.4, 2.8, 5.8, 0.4, 0.7, 10, SH_DS, OCTO_COLS);
+            popText(x, y - 26, "墨!", 24, 0x22b8b0, 0, 0.75);
+            shake = Math.max(shake, 4.5);
             return;
         }
         if (dd.state == DARKWINGS) {
@@ -1045,6 +1080,7 @@ public final class Game {
             {0xffd27a, 0xffffff, 0xffb37a}, // fire
             {0xff8fb0, 0xffffff, 0xb6f783}, // life
             {0xbfe4ff, 0xffffff, 0x8fa8ff}, // moon
+            {0x5ef2e6, 0xffffff, 0xff7b8a}, // octo
     };
     private static final int[] FXC1 = {0xff5c8a, 0xff9ab8, 0xffffff, 0x8fe35a};
     private static final int[] FXC2 = {0x6fdc4a, 0xb6f783, 0xffe27a, 0xffffff, 0x7be0ff, 0xff8fd0};
@@ -1064,6 +1100,8 @@ public final class Game {
     private static final int[] SH_LEAF = {Fx.S_LEAF};
     private static final int[] INK_COLS = {0x1b1f3a, 0x11142a, 0x2b3266};
     private static final int[] MOON_COLS = {0xffffff, 0xd8ecff, 0x9fc4ff, 0xc9b8ff};
+    private static final int[] OCTO_INK_COLS = {0x16294a, 0x1e4568, 0x4a1942};
+    private static final int[] OCTO_COLS = {0x5ef2e6, 0xff6b7a, 0xa8fff6, 0xffffff, 0xff9eb0};
 
     /** 一团墨晕：在纸上慢慢化开、变淡 */
     void ink(double x, double y, double vx, double vy, double r, int col, double alpha, double life, double delay) {
@@ -1079,6 +1117,39 @@ public final class Game {
         f.life = life;
         f.delay = delay;
         addFx(f);
+    }
+
+    /** 踩到章鱼怪、继承章鱼之力的瞬间：海墨与水泡炸开，漩涡托起小海星冲天而去 */
+    void octoStartFx(double x, double y) {
+        for (int i = 0; i < 10; i++) {
+            double a = (double) i / 10 * TAU + rnd() * 0.3, sp = 95 + rnd() * 170;
+            ink(x, y, Math.cos(a) * sp, Math.sin(a) * sp * 0.85, 10 + rnd() * 9, OCTO_INK_COLS[i % 3], 0.42 + rnd() * 0.25, 0.7 + rnd() * 0.45, 0);
+        }
+        shockwave(x, y, 620, 7, 0x46e6d8, 1, 0.48, 0);
+        shockwave(x, y, 480, 4, 0xff6b7a, 1, 0.44, 0.04);
+        shockwave(x, y + CENTER * 0.6, 760, 6, 0x8ef7ff, 0.32, 0.45, 0);
+        glow(x, y, 120, 0x5ef2e6, 0.36, 0);
+        spiral(x, y, 4, 110, 3.2, rnd() * TAU, 6, 0x46e6d8, 0.56, 0);
+        rays(x, y, 16, 0, (TAU * 15) / 16, 130, 3.8, 0xff7b8a, 0.42, 0);
+        burst(x, y, 20, 0, 0, TAU, 140, 440, 260, 1.5, 3, 6.5, 0.55, 1.0, 12, SH_DS, OCTO_COLS);
+        popText(x, y - 52, "章鱼之力!!", 32, 0x22b8b0, 0, 0.9);
+        shake = Math.max(shake, 7);
+        flash = Math.max(flash, 0.3);
+        flashCol = 0xc8fff6;
+        ghostT = 0.45;
+    }
+
+    /** 章鱼之力结束：水花与海墨散开 */
+    void octoEndFx() {
+        double x = dd.x, y = dd.y - CENTER;
+        for (int i = 0; i < 8; i++) {
+            double a = (double) i / 8 * TAU + rnd() * 0.3, sp = 80 + rnd() * 140;
+            ink(x, y, Math.cos(a) * sp, Math.sin(a) * sp, 8 + rnd() * 8, OCTO_INK_COLS[i % 3], 0.35 + rnd() * 0.2, 0.6 + rnd() * 0.35, 0);
+        }
+        shockwave(x, y, 320, 4.5, 0x46e6d8, 1, 0.38, 0);
+        shockwave(x, y, 240, 2.4, 0xff7b8a, 1, 0.32, 0.04);
+        burst(x, y, 14, 0, 0, TAU, 90, 280, 240, 1.6, 2.5, 5.5, 0.45, 0.85, 10, SH_DS, OCTO_COLS);
+        shake = Math.max(shake, 3.5);
     }
 
     /** 暗夜斗篷结束：遁光散去 */
@@ -1176,6 +1247,18 @@ public final class Game {
             if (rnd() < 0.5)
                 part(rnd() < 0.35 ? Fx.S_STAR : Fx.S_DOT, d.x + (rnd() - 0.5) * 20, cy + 10 + rnd() * 30, (rnd() - 0.5) * 90 - d.vx * 0.2,
                         60 + rnd() * 120, 0, 1.4, 1.4 + rnd() * 1.8, (rnd() - 0.5) * 6, MOON_COLS[(int) (rnd() * MOON_COLS.length)], 0.5 + rnd() * 0.4);
+            return;
+        }
+        if (d.state == OCTOPUS) {
+            // 章鱼之力喷流：水泡、海蓝光点与淡淡海墨从触手下喷出
+            trailT = 0.026;
+            double by = d.y + 4;
+            if (rnd() < 0.4)
+                ink(d.x + (rnd() - 0.5) * 18, by + rnd() * 14, (rnd() - 0.5) * 65 - d.vx * 0.2, 120 + rnd() * 140,
+                        5 + rnd() * 6, OCTO_INK_COLS[(int) (rnd() * 3)], 0.28 + rnd() * 0.18, 0.55 + rnd() * 0.35, 0);
+            part(rnd() < 0.25 ? Fx.S_STAR : Fx.S_DOT, d.x + (rnd() - 0.5) * 24, by + rnd() * 10, (rnd() - 0.5) * 75,
+                    150 + rnd() * 170, 0, 1.5, 2.0 + rnd() * 2.4, (rnd() - 0.5) * 10,
+                    OCTO_COLS[(int) (rnd() * OCTO_COLS.length)], 0.42 + rnd() * 0.3);
             return;
         }
         if (d.state == DARKWINGS) {
@@ -1656,6 +1739,20 @@ public final class Game {
         itemFx(type, x, y);
     }
 
+    /** 踩到章鱼怪后继承章鱼之力：向上高速喷流飞行约 2500 分 */
+    void startOctopus(double fx, double fy) {
+        Hero d = dd;
+        d.state = OCTOPUS;
+        d.stateT = 0;
+        d.vy = Math.min(d.vy, -450);
+        d.glide = d.glideK = d.fallK = 0;
+        d.shield = 0;
+        whirT = 0.24;
+        trailT = 0;
+        octoStartFx(fx, fy);
+        sfx(Snd.OCTOPUS);
+    }
+
     /** 调试 / CI 截图用：直接让主角用上某个道具（和真的捡到、踩到时走同一套效果） */
     public void debugGive(int type) {
         Hero d = dd;
@@ -1674,6 +1771,11 @@ public final class Game {
             return;
         }
         startFlight(type);
+    }
+
+    /** 调试 / CI 截图用：直接触发章鱼之力 */
+    public void debugGiveOctopus() {
+        startOctopus(dd.x, dd.y - CENTER);
     }
 
     void hazards() {
@@ -1704,6 +1806,12 @@ public final class Game {
             if (Math.abs(dx) < m.w / 2 + hw - 4 && bot > m.y - m.h / 2 && top < m.y + m.h / 2) {
                 if (d.vy > 0 && d.prevY <= m.y - m.h * 0.1) {
                     killMonster(m);
+                    if (m.kind == M_OCTO) {
+                        m.vy = 180;
+                        m.vx = rand(-90, 90);
+                        startOctopus(m.x, m.y);
+                        return;
+                    }
                     d.glide = 0;
                     bounce(C.STOMP_V, 1);
                     sfx(Snd.STOMP);
@@ -1791,6 +1899,9 @@ public final class Game {
         } else if (m.kind == M_FLYER) {
             tgX = clamp(m.x + m.vx * t, 30, W - 30);
             tgY = m.y0 + Math.sin(tt * 2.2) * 14;
+        } else if (m.kind == M_OCTO) {
+            tgX = clamp(m.x + m.vx * t, 36, W - 36);
+            tgY = m.y0 + Math.sin(tt * 2.4) * 14;
         } else {
             tgX = clamp(m.x + m.vx * t, 40, W - 40);
             tgY = m.y0 + Math.sin(tt * 1.5) * 8;
@@ -1941,6 +2052,16 @@ public final class Game {
                     m.vx = -m.vx;
                 }
                 m.y = m.y0 + Math.sin(m.t * 2.2) * 14;
+            } else if (m.kind == M_OCTO) {
+                m.x += m.vx * dt;
+                if (m.x < 36) {
+                    m.x = 36;
+                    m.vx = -m.vx;
+                } else if (m.x > W - 36) {
+                    m.x = W - 36;
+                    m.vx = -m.vx;
+                }
+                m.y = m.y0 + Math.sin(m.t * 2.4) * 14;
             } else {
                 m.x += m.vx * dt;
                 if (m.x < 40) {

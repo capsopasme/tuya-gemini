@@ -18,10 +18,10 @@ import java.util.Locale;
  */
 public final class Sim {
     static final double DT = 1.0 / 120;
-    static final String[] STATES = {"normal", "propeller", "jetpack", "wings", "darkwings", "dead", "blackhole", "abducted", "fell", "gone", "dragon"};
+    static final String[] STATES = {"normal", "propeller", "jetpack", "wings", "darkwings", "dead", "blackhole", "abducted", "fell", "gone", "dragon", "cloak", "octopus"};
     static final String[] SND = {"jump", "spring", "tramp", "break", "shoot", "hit", "mdie", "stomp", "pickup", "prop", "jet", "wings",
             "darkwings", "darkflap", "flap", "smash", "fall", "hole", "abduct", "over", "click",
-            "life", "revive", "luck", "dragon", "dragonflap", "fireball", "boom"};
+            "life", "revive", "luck", "dragon", "dragonflap", "fireball", "boom", "cloak", "whoosh", "octopus", "octojet"};
 
     public static void main(String[] args) {
         if (args.length > 0 && args[0].equals("trace")) {
@@ -445,13 +445,15 @@ public final class Sim {
             if (!mc.dead) fails.add("暗夜斗篷没有撞碎路上的怪物");
         }
 
-        // 平衡：越往后高级道具越少；生命果实很稀有
-        int[] early = rangeCounts(true, 3000, 12000), late = rangeCounts(true, 40000, 49000);
+        // 平衡：前期（5 万分前）不明显衰减，玩到 12 万分以后高级道具才明显变稀；生命果实很稀有
+        int[] early = rangeCounts(true, 10000, 22000), mid = rangeCounts(true, 45000, 57000), late = rangeCounts(true, 130000, 142000);
         int advE = early[I_WINGS] + early[I_DARK] + early[I_CLOAK] + early[I_DRAGON];
+        int advM = mid[I_WINGS] + mid[I_DARK] + mid[I_CLOAK] + mid[I_DRAGON];
         int advL = late[I_WINGS] + late[I_DARK] + late[I_CLOAK] + late[I_DRAGON];
-        System.out.printf(Locale.ROOT, "畅快模式高级道具：3000~12000 分 %d 个，40000~49000 分 %d 个；生命果实 %d / %d；暗夜斗篷 %d%n",
-                advE, advL, early[I_LIFE], late[I_LIFE], early[I_CLOAK]);
-        if (!(advL < advE * 0.6)) fails.add("后期高级道具没有明显变少");
+        System.out.printf(Locale.ROOT, "畅快模式高级道具：1w~2.2w 分 %d 个，4.5w~5.7w 分 %d 个，13w~14.2w 分 %d 个；生命果实 %d / %d；暗夜斗篷 %d%n",
+                advE, advM, advL, early[I_LIFE], late[I_LIFE], early[I_CLOAK]);
+        if (!(advM > advE * 0.65)) fails.add("中期（5 万分附近）高级道具衰减过快：" + advM + " / " + advE);
+        if (!(advL < advE * 0.55)) fails.add("后期（12 万分以后）高级道具没有明显变稀：" + advL + " / " + advE);
         if (!(early[I_LIFE] < advE * 0.3)) fails.add("生命果实还是太多");
         if (early[I_CLOAK] == 0) fails.add("畅快模式里没有爆出暗夜斗篷");
 
@@ -532,14 +534,15 @@ public final class Sim {
             if (g.dd.state != Hero.NORMAL) fails.add(names[c] + "复活后又马上死了");
         }
 
-        // 幸运果实：同样的随机序列下，生效时基础道具更少、传说道具更多
+        // 幸运果实：时长 12.5 秒下运气大幅增强，传说道具应翻十几倍，基础道具压到极低
         int[] normal = itemCounts(false), lucky = itemCounts(true);
         int legN = normal[I_WINGS] + normal[I_DARK] + normal[I_CLOAK] + normal[I_DRAGON];
         int legL = lucky[I_WINGS] + lucky[I_DARK] + lucky[I_CLOAK] + lucky[I_DRAGON];
         int basN = normal[I_SPRING] + normal[I_TRAMP] + normal[I_PROP], basL = lucky[I_SPRING] + lucky[I_TRAMP] + lucky[I_PROP];
-        System.out.printf(Locale.ROOT, "幸运果实：传说道具 %d -> %d，基础道具 %d -> %d，飞龙 %d -> %d%n", legN, legL, basN, basL, normal[I_DRAGON], lucky[I_DRAGON]);
-        if (!(legL > legN * 3)) fails.add("幸运果实没有明显提高传说道具爆率");
-        if (!(basL < basN * 0.5)) fails.add("幸运果实没有明显降低基础道具爆率");
+        System.out.printf(Locale.ROOT, "幸运果实：传说道具 %d -> %d，基础道具 %d -> %d，飞龙 %d -> %d，生命 %d -> %d%n",
+                legN, legL, basN, basL, normal[I_DRAGON], lucky[I_DRAGON], normal[I_LIFE], lucky[I_LIFE]);
+        if (!(legL > legN * 10)) fails.add("幸运果实传说道具爆率提升不够明显：" + legN + " -> " + legL);
+        if (!(basL < basN * 0.25)) fails.add("幸运果实基础道具压低不够明显：" + basN + " -> " + basL);
         g = bare(40);
         g.dd.x = 160;
         g.dd.y = 400;
@@ -549,6 +552,84 @@ public final class Sim {
         if (!g.luck || g.luckLeft() > 1.05 / C.LUCK_T || g.luckLeft() <= 0) fails.add("幸运果实剩余时间不对：" + g.luckLeft());
         for (int i = 0; i < (int) (1.1 / DT); i++) hover(g);
         if (g.luck) fails.add("时间到了幸运果实应当失效");
+
+        // 章鱼怪：防御力比 UFO 弱（HP=2 < 3）；射死不触发飞行；侧面撞会死；踩头顶则继承章鱼之力，飞行约 2500 分
+        octopusTests(fails);
+    }
+
+    static void octopusTests(List<String> fails) {
+        Game g = bare(50);
+        Monster octo = g.makeMonster(M_OCTO, 160, 300);
+        Monster ufo = g.makeMonster(M_UFO, 200, 200);
+        if (!(octo.hp > 0 && octo.hp < ufo.hp)) fails.add("章鱼怪血量应比 UFO 弱，实际 " + octo.hp + " vs " + ufo.hp);
+        // 枪击需要 2 发击杀，且不会触发章鱼之力
+        octo.vx = 0;
+        g.monsters.add(octo);
+        g.hitMonster(octo);
+        if (octo.dead) fails.add("章鱼怪第一枪不应该直接死");
+        g.hitMonster(octo);
+        if (!octo.dead) fails.add("章鱼怪第二枪应当被击杀");
+        if (g.dd.state == Hero.OCTOPUS) fails.add("射杀章鱼怪不应触发章鱼之力");
+
+        // 侧面撞到章鱼怪会死
+        g = bare(51);
+        g.dd.x = 160;
+        g.dd.y = g.dd.prevY = 400;
+        g.dd.vy = -200;
+        Monster side = g.makeMonster(M_OCTO, 160, 385);
+        side.vx = 0;
+        g.monsters.add(side);
+        for (int i = 0; i < 6; i++) g.update(DT, 0);
+        if (g.dd.state != Hero.DEAD) fails.add("侧面撞到章鱼怪应该会死，实际状态 " + g.dd.state);
+
+        // 踩到章鱼怪头顶：继承章鱼之力，一路撞碎怪物，飞行约 2500 分（5000px）
+        g = bare(52);
+        g.dd.x = 160;
+        g.dd.y = g.dd.prevY = 360;
+        g.dd.vy = 260;
+        Monster stomp = g.makeMonster(M_OCTO, 160, 400);
+        stomp.vx = 0;
+        stomp.t = 0;
+        g.monsters.add(stomp);
+        Monster obstacle = g.makeMonster(M_BLOB, 160, 120);
+        obstacle.amp = 0;
+        g.monsters.add(obstacle);
+        double y0 = 400;
+        double top = y0;
+        boolean entered = false;
+        for (int i = 0; i < 120 * 7; i++) {
+            g.update(DT, 0);
+            g.nEvents = 0;
+            if (!entered && g.dd.state == Hero.OCTOPUS) {
+                entered = true;
+                y0 = g.dd.y;
+                top = y0;
+            }
+            if (entered) {
+                top = Math.min(top, g.dd.y);
+                if (g.dd.state == Hero.NORMAL && g.dd.vy > 0) break;
+            }
+        }
+        double h = y0 - top;
+        System.out.printf(Locale.ROOT, "章鱼之力飞行高度 %.0f px（约 %.0f 分）%n", h, h / 2);
+        if (!stomp.dead) fails.add("踩到章鱼怪后它应该死掉");
+        if (!entered) fails.add("踩到章鱼怪头顶没有触发章鱼之力");
+        if (!obstacle.dead) fails.add("章鱼之力飞行中没有撞碎路上的怪物");
+        if (!(h >= 4600 && h <= 5400)) fails.add("章鱼之力应飞行 2500 分左右（5000px），实际 " + (h / 2) + " 分");
+        if (g.dd.shieldKind != Hero.SHIELD_OCTO) fails.add("章鱼之力结束后应为海蓝护盾");
+        if (!(g.dd.glide > 0 || g.dd.glideK > 0)) fails.add("章鱼之力结束后应进入慢落");
+
+        // 关卡生成里会自然刷出章鱼怪
+        int octos = 0;
+        for (int seed = 1; seed <= 20; seed++) {
+            Game gg = new Game(new Rng(seed * 4999));
+            gg.H = 560;
+            gg.reset();
+            while (gg.scoreAtY(gg.topY) < 15000) gg.genRow();
+            for (Monster m : gg.monsters) if (m.kind == M_OCTO) octos++;
+        }
+        System.out.printf(Locale.ROOT, "20 局（0~15000 分）共自然刷出章鱼怪 %d 只%n", octos);
+        if (octos == 0) fails.add("关卡生成里没有刷出章鱼怪");
     }
 
     /** 3000..12000 分之间生成的道具数量（lucky = 整段都在幸运果实生效中） */
@@ -568,7 +649,7 @@ public final class Sim {
         return n;
     }
 
-    /** 畅快模式下 from..to 分之间生成的道具数量（30 个种子合计） */
+    /** from..to 分之间生成的道具数量（30 个种子合计） */
     static int[] rangeCounts(boolean chill, double from, double to) {
         int[] n = new int[16];
         for (int seed = 1; seed <= 30; seed++) {
@@ -579,6 +660,8 @@ public final class Sim {
             while (g.scoreAtY(g.topY) < from) {
                 g.genRow();
                 if (g.platforms.size() > 400) g.platforms.clear();
+                if (g.monsters.size() > 64) g.monsters.clear();
+                if (g.holes.size() > 64) g.holes.clear();
             }
             g.platforms.clear();
             while (g.scoreAtY(g.topY) < to) g.genRow();

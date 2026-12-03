@@ -581,6 +581,16 @@ final class GameView extends View implements Choreographer.FrameCallback {
                 game.debugGive(Entities.I_CLOAK);
                 steps(C.CLOAK_T + 0.12);
                 break;
+            case "octopus":
+                fastForward(4);
+                game.debugGiveOctopus();
+                steps(0.45);
+                break;
+            case "octo-end":
+                fastForward(4);
+                game.debugGiveOctopus();
+                steps(C.OCTO_T + 0.15);
+                break;
             case "life":
                 fastForward(4);
                 game.debugGive(Entities.I_LIFE);
@@ -648,15 +658,16 @@ final class GameView extends View implements Choreographer.FrameCallback {
             case "monsters": {
                 fastForward(4);
                 double cy = game.camY;
-                Entities.Monster m = game.makeMonster(Entities.M_BLOB, 70, cy + 120);
+                Entities.Monster m = game.makeMonster(Entities.M_BLOB, 65, cy + 120);
                 m.amp = 0;
                 game.monsters.add(m);
-                game.monsters.add(game.makeMonster(Entities.M_FLYER, 250, cy + 110));
-                game.monsters.add(game.makeMonster(Entities.M_UFO, 200, cy + 230));
-                game.holes.add(new Entities.Hole(60, cy + 260, 28));
+                game.monsters.add(game.makeMonster(Entities.M_FLYER, 255, cy + 110));
+                game.monsters.add(game.makeMonster(Entities.M_OCTO, 155, cy + 150));
+                game.monsters.add(game.makeMonster(Entities.M_UFO, 210, cy + 250));
+                game.holes.add(new Entities.Hole(60, cy + 270, 28));
                 game.dd.x = 120;
                 steps(0.05);
-                game.shootAt(70, 120);
+                game.shootAt(65, 120);
                 steps(0.08);
                 break;
             }
