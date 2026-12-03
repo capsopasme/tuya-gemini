@@ -4,7 +4,6 @@ import static io.github.capsopasme.tuya.gfx.Pen.INK;
 import static io.github.capsopasme.tuya.gfx.Pen.clamp;
 
 import android.graphics.Canvas;
-import android.graphics.DashPathEffect;
 import android.graphics.LinearGradient;
 import android.graphics.Path;
 import android.graphics.RadialGradient;
@@ -127,10 +126,121 @@ final class Art {
     }
 
     private static RadialGradient wingItemGlow, darkItemGlow;
-    private static final DashPathEffect DASH_RUNE = new DashPathEffect(new float[]{2.5f, 4.5f}, 0);
+    private static Path darkItemRuneRing, potionRuneRing, potionRuneTicks, potionClip, potionGlassHi;
+    private static Path wingGem, darkGem, wingHi, unitStar, unitHeart, unitLifeLeaf, cloakHoodStatic;
+    private static Path blobAnt, blobMouth, flyerWingR, flyerBeakClaws, octoHead, ufoBeamPath, ufoDomePath, holeSpiral;
+
+    private static void staticPaths() {
+        if (holeSpiral != null) return;
+        darkItemRuneRing = Pen.dashedCircle(24, 2.5f, 4.5f);
+        potionRuneRing = Pen.dashedCircle(27, 3, 5);
+        Path rn = new Path();
+        for (int i = 0; i < 6; i++) {
+            float a = i * TAU / 6;
+            float ca = (float) Math.cos(a), sa = (float) Math.sin(a);
+            rn.moveTo(ca * 30, sa * 30);
+            rn.lineTo(ca * 34, sa * 34);
+        }
+        potionRuneTicks = rn;
+        Path pc = new Path();
+        pc.addCircle(0, 2, 10.9f, Path.Direction.CW);
+        potionClip = pc;
+        Path gl = new Path();
+        gl.arcTo(new android.graphics.RectF(-9, -7, 9, 11), 195, 60, true);
+        potionGlassHi = gl;
+        Path wg = new Path();
+        wg.moveTo(0, -5); wg.lineTo(4.5f, 1); wg.lineTo(0, 7); wg.lineTo(-4.5f, 1); wg.close();
+        wingGem = wg;
+        Path dg = new Path();
+        dg.moveTo(0, -6); dg.lineTo(5, 1); dg.lineTo(0, 8); dg.lineTo(-5, 1); dg.close();
+        darkGem = dg;
+        Path wh = new Path();
+        wh.moveTo(5, -4); wh.quadTo(14, -12, 25, -11);
+        wingHi = wh;
+        Path st = new Path();
+        Pen.star(st, 0, 0, 1);
+        unitStar = st;
+        Path uh = new Path();
+        heart(uh, 0, 0, 1);
+        unitHeart = uh;
+        Path ul = new Path();
+        ul.moveTo(0.05f, -0.55f);
+        ul.quadTo(0.35f, -1.25f, 0.9f, -1.05f);
+        ul.quadTo(0.55f, -0.55f, 0.05f, -0.55f);
+        ul.close();
+        unitLifeLeaf = ul;
+        Path ch = new Path();
+        ch.moveTo(-6.5f, -11.5f);
+        ch.quadTo(-7, -19.5f, 0, -20.5f);
+        ch.quadTo(7, -19.5f, 6.5f, -11.5f);
+        ch.close();
+        cloakHoodStatic = ch;
+        Path ba = new Path();
+        for (int s = -1; s <= 1; s += 2) {
+            ba.moveTo(s * 9, -17);
+            ba.quadTo(s * 15, -28, s * 12, -33);
+        }
+        blobAnt = ba;
+        Path bm = new Path();
+        bm.moveTo(-13, 9);
+        for (int i = 0; i < 6; i++) bm.lineTo(-13 + (i + 1) * (26f / 6), i % 2 == 0 ? 14 : 8);
+        blobMouth = bm;
+        Path fw = new Path();
+        fw.moveTo(0, 0);
+        fw.quadTo(18, -22, 30, -8);
+        fw.quadTo(20, 0, 26, 8);
+        fw.quadTo(12, 6, 0, 6);
+        fw.close();
+        flyerWingR = fw;
+        Path fb = new Path();
+        fb.moveTo(-6, 9); fb.lineTo(0, 12); fb.lineTo(6, 9);
+        for (int s = -1; s <= 1; s += 2) {
+            fb.moveTo(s * 7, 15); fb.lineTo(s * 8, 21); fb.lineTo(s * 12, 21);
+        }
+        flyerBeakClaws = fb;
+        Path oh = new Path();
+        oh.moveTo(0, -24);
+        oh.cubicTo(-19, -24, -25, -10, -22, 4);
+        oh.cubicTo(-20, 12, -12, 14, 0, 13.5f);
+        oh.cubicTo(12, 14, 20, 12, 22, 4);
+        oh.cubicTo(25, -10, 19, -24, 0, -24);
+        oh.close();
+        octoHead = oh;
+        Path ub = new Path();
+        ub.moveTo(-14, 10); ub.lineTo(14, 10); ub.lineTo(32, 150); ub.lineTo(-32, 150); ub.close();
+        ufoBeamPath = ub;
+        Path ud = new Path();
+        ud.arcTo(new android.graphics.RectF(-16, -19, 16, 13), 180, 180, true);
+        ud.close();
+        ufoDomePath = ud;
+        Path hs = new Path();
+        for (int i = 0; i < 3; i++) {
+            float base = (i + 1) * TAU / 3;
+            boolean first = true;
+            for (float a = 0; a < 3.2f; a += 0.2f) {
+                float rr = 4 + a * 7;
+                float px = (float) Math.cos(a + base) * rr, py = (float) Math.sin(a + base) * rr;
+                if (first) hs.moveTo(px, py);
+                else hs.lineTo(px, py);
+                first = false;
+            }
+        }
+        holeSpiral = hs;
+    }
+
+    static void starFill(Pen p, float x, float y, float r, int argb) {
+        staticPaths();
+        Canvas c = p.c;
+        c.save();
+        c.translate(x, y);
+        c.scale(r, r);
+        p.fill(unitStar, argb);
+        c.restore();
+    }
 
     /** 悬在平台上方的飞翼 / 紫黑飞翼（一直在动，矢量画） */
     static void wingItem(Pen p, boolean dark, float x, float y, float t) {
+        staticPaths();
         Canvas c = p.c;
         c.save();
         if (!dark) {
@@ -148,19 +258,11 @@ final class Art {
                 wingShape(p, false, t);
                 c.restore();
             }
-            Path path = p.begin();
-            path.moveTo(0, -5);
-            path.lineTo(4.5f, 1);
-            path.lineTo(0, 7);
-            path.lineTo(-4.5f, 1);
-            path.close();
-            p.fillInk(path, 0xffff7ac8, 1.6f);
+            p.fillInk(wingGem, 0xffff7ac8, 1.6f);
             for (int i = 0; i < 3; i++) {
                 float a = t * 1.7f + (i * TAU) / 3;
                 float k = 0.5f + 0.5f * (float) Math.sin(t * 7 + i * 2);
-                path = p.begin();
-                Pen.star(path, (float) Math.cos(a) * 24, (float) Math.sin(a) * 12 - 2, 2 + 2.2f * k);
-                p.fill(path, Pen.rgba(0xfff0a0, 0.5f + 0.5f * k));
+                starFill(p, (float) Math.cos(a) * 24, (float) Math.sin(a) * 12 - 2, 2 + 2.2f * k, Pen.rgba(0xfff0a0, 0.5f + 0.5f * k));
             }
         } else {
             float bob = (float) Math.sin(t * 2.6f + x * 0.05f) * 2.4f;
@@ -171,9 +273,7 @@ final class Art {
             p.circleShader(0, 0, 34, darkItemGlow, pulse);
             c.save();
             c.rotate(deg(t * 0.9f));
-            p.stroke.setPathEffect(DASH_RUNE);
-            p.circleStroke(0, 0, 24, 0xd9d7b4ff, 1.4f);
-            p.stroke.setPathEffect(null);
+            p.stroke(darkItemRuneRing, 0xd9d7b4ff, 1.4f);
             c.restore();
             float flap = (float) Math.sin(t * 7) * 0.32f;
             for (int s = -1; s <= 1; s += 2) {
@@ -184,21 +284,14 @@ final class Art {
                 wingShape(p, true, t);
                 c.restore();
             }
-            Path path = p.begin();
-            path.moveTo(0, -6);
-            path.lineTo(5, 1);
-            path.lineTo(0, 8);
-            path.lineTo(-5, 1);
-            path.close();
-            p.fill(path, 0xff2a0f45);
-            p.stroke(path, 0xffe2c6ff, 1.7f);
+            p.fill(darkGem, 0xff2a0f45);
+            p.stroke(darkGem, 0xffe2c6ff, 1.7f);
             p.line(-1.5f, -2.5f, 1.5f, 0, 0xe68cf0ff, 1.3f);
             for (int i = 0; i < 4; i++) {
                 float a = -t * 2.1f + (i * TAU) / 4;
                 float k = 0.5f + 0.5f * (float) Math.sin(t * 8 + i * 1.7f);
-                path = p.begin();
-                Pen.star(path, (float) Math.cos(a) * 27, (float) Math.sin(a) * 13 - 2, 1.8f + 2 * k);
-                p.fill(path, i % 2 != 0 ? Pen.rgba(0xff82f0, 0.55f + 0.45f * k) : Pen.rgba(0xe1c8ff, 0.55f + 0.45f * k));
+                starFill(p, (float) Math.cos(a) * 27, (float) Math.sin(a) * 13 - 2, 1.8f + 2 * k,
+                        i % 2 != 0 ? Pen.rgba(0xff82f0, 0.55f + 0.45f * k) : Pen.rgba(0xe1c8ff, 0.55f + 0.45f * k));
             }
         }
         c.restore();
@@ -207,7 +300,6 @@ final class Art {
     // ---------- 生命果实 / 幸运果实 / 变身药剂（悬在平台上方，一直在动） ----------
     private static RadialGradient lifeGlow, lifeFruit, luckGlow, luckFruitGrad, potionAura;
     private static LinearGradient potionLiquid;
-    private static final DashPathEffect DASH_POTION = new DashPathEffect(new float[]{3, 5}, 0);
 
     /** 心形（尖朝下），中心在 (x, y)，r 是半宽 */
     static void heart(Path path, float x, float y, float r) {
@@ -221,31 +313,32 @@ final class Art {
 
     /** 一片四叶草的叶子（心形，尖朝原点），朝角度 a */
     static void cloverLeaf(Pen p, float a, float r, int col) {
+        staticPaths();
         Canvas c = p.c;
         c.save();
         c.rotate(deg(a + PI / 2));
-        Path path = p.begin();
-        heart(path, 0, -r * 0.95f, r);
-        p.fillInk(path, col, 1.3f);
+        c.translate(0, -r * 0.95f);
+        c.scale(r, r);
+        p.fill(unitHeart, col);
+        p.stroke(unitHeart, INK, 1.3f / r);
         c.restore();
     }
 
     static void lifeIcon(Pen p, float x, float y, float r) {
-        Path path = p.begin();
-        heart(path, x, y, r);
+        staticPaths();
+        Canvas c = p.c;
+        c.save();
+        c.translate(x, y);
+        c.scale(r, r);
         if (lifeFruit == null)
             lifeFruit = Grad.conical(-0.35f, -0.4f, 0.05f, 0, 0, 1.2f, new int[]{0xffffd0dc, 0xffff5c8a, 0xffc8143c}, new float[]{0, 0.45f, 1});
-        Grad.place(lifeFruit, x, y, r, r);
-        p.fillShader(path, lifeFruit, 1);
-        p.stroke(path, INK, Math.max(1.2f, r * 0.16f));
-        p.ovalFill(x - r * 0.42f, y - r * 0.32f, r * 0.2f, r * 0.13f, 0xccffffff);
+        p.fillShader(unitHeart, lifeFruit, 1);
+        p.stroke(unitHeart, INK, Math.max(1.2f, r * 0.16f) / r);
+        p.ovalFill(-0.42f, -0.32f, 0.2f, 0.13f, 0xccffffff);
         // 小叶子
-        Path lf = p.begin();
-        lf.moveTo(x + r * 0.05f, y - r * 0.55f);
-        lf.quadTo(x + r * 0.35f, y - r * 1.25f, x + r * 0.9f, y - r * 1.05f);
-        lf.quadTo(x + r * 0.55f, y - r * 0.55f, x + r * 0.05f, y - r * 0.55f);
-        lf.close();
-        p.fillInk(lf, 0xff7fd34a, Math.max(1, r * 0.12f));
+        p.fill(unitLifeLeaf, 0xff7fd34a);
+        p.stroke(unitLifeLeaf, INK, Math.max(1, r * 0.12f) / r);
+        c.restore();
     }
 
     static void lifeItem(Pen p, float x, float y, float t) {
@@ -422,12 +515,13 @@ final class Art {
 
     // ---------- 暗夜斗篷 ----------
     // 一件随风摆动的深靛色斗篷：兜帽、月牙扣、靛蓝内衬里的小星星、银色滚边，身边绕着三颗拖着墨尾的小彗星
-    private static final Path cloakHood = new Path(), cloakBody = new Path(), cloakLining = new Path(), cloakFold = new Path();
+    private static final Path cloakBody = new Path(), cloakLining = new Path(), cloakFold = new Path();
     private static LinearGradient cloakGrad, cloakLiningGrad;
     private static RadialGradient cloakAura;
     private static final float[][] CLOAK_STARS = {{-2.6f, 2, 0.1f}, {2.4f, 6.5f, 0.45f}, {-1, 10.5f, 0.7f}, {1.8f, -3, 0.85f}};
 
     static void cloakItem(Pen p, float x, float y, float t) {
+        staticPaths();
         Canvas c = p.c;
         if (cloakGrad == null) {
             cloakGrad = Grad.linear(0, -14, 0, 17, new int[]{0xff353d7a, 0xff1a1f45, 0xff0b0d1c}, new float[]{0, 0.45f, 1});
@@ -447,14 +541,8 @@ final class Art {
         c.save();
         c.rotate((float) Math.sin(t * 1.8f) * 4, 0, -14);
         float w1 = (float) Math.sin(t * 3.1f), w2 = (float) Math.sin(t * 3.1f + 1.7f), w3 = (float) Math.sin(t * 3.1f + 3.4f);
-        Path h = cloakHood;
-        h.rewind();
-        h.moveTo(-6.5f, -11.5f);
-        h.quadTo(-7, -19.5f, 0, -20.5f);
-        h.quadTo(7, -19.5f, 6.5f, -11.5f);
-        h.close();
-        p.fill(h, 0xff20264f);
-        p.stroke(h, INK, 1.4f);
+        p.fill(cloakHoodStatic, 0xff20264f);
+        p.stroke(cloakHoodStatic, INK, 1.4f);
         Path b = cloakBody;
         b.rewind();
         b.moveTo(-4.5f, -13);
@@ -529,6 +617,7 @@ final class Art {
 
     /** 变身药剂：圆肚烧瓶里翻滚着赤红的岩浆药水，里面一只金色的竖瞳龙眼，外面一圈金色符文环和火苗 */
     static void potionItem(Pen p, float x, float y, float t) {
+        staticPaths();
         Canvas c = p.c;
         c.save();
         float bob = (float) Math.sin(t * 2.4f + x * 0.05f) * 2.6f;
@@ -537,20 +626,12 @@ final class Art {
         if (potionAura == null)
             potionAura = Grad.radial(0, 0, 40, new int[]{0xd9ff7a2a, 0x66ff3a10, 0x00ff3a10}, new float[]{0.05f, 0.5f, 1});
         p.circleShader(0, 2, 40, potionAura, pulse);
-        // 金色符文环
+        // 金色符文环（静态 Path 旋转，零 DashPathEffect 开销）
         c.save();
+        c.translate(0, 2);
         c.rotate(deg(t * 1.1f));
-        p.stroke.setPathEffect(DASH_POTION);
-        p.circleStroke(0, 2, 27, 0xe6ffd36a, 1.5f);
-        p.stroke.setPathEffect(null);
-        Path rn = p.begin();
-        for (int i = 0; i < 6; i++) {
-            float a = i * TAU / 6;
-            float ca = (float) Math.cos(a), sa = (float) Math.sin(a);
-            rn.moveTo(ca * 30, 2 + sa * 30);
-            rn.lineTo(ca * 34, 2 + sa * 34);
-        }
-        p.stroke(rn, 0xccffb04a, 1.6f);
+        p.stroke(potionRuneRing, 0xe6ffd36a, 1.5f);
+        p.stroke(potionRuneTicks, 0xccffb04a, 1.6f);
         c.restore();
         // 绕着转的火苗
         for (int i = 0; i < 5; i++) {
@@ -573,10 +654,7 @@ final class Art {
         // 液体（波浪液面）
         Canvas cc = p.c;
         cc.save();
-        Path clip = p.path2;
-        clip.rewind();
-        clip.addCircle(0, 2, R - 0.6f, Path.Direction.CW);
-        cc.clipPath(clip);
+        cc.clipPath(potionClip);
         p.circle(0, 2, R, 0x55e8fbff);
         Path lq = p.begin();
         float lvl = -1.5f;
@@ -605,10 +683,7 @@ final class Art {
         cc.restore();
         p.circleStroke(0, 2, R, INK, 1.9f);
         // 玻璃反光
-        Path gl = p.begin();
-        p.rect.set(-R + 2.5f, -R + 4.5f, R - 2.5f, R - 0.5f);
-        gl.arcTo(p.rect, 195, 60, true);
-        p.stroke(gl, 0xd9ffffff, 1.8f);
+        p.stroke(potionGlassHi, 0xd9ffffff, 1.8f);
         c.restore();
         // 瓶口冒出来的火星
         for (int i = 0; i < 3; i++) {
@@ -651,17 +726,19 @@ final class Art {
                 new float[]{0, Math.max(0.01f, s - 0.18f), s, Math.min(0.99f, s + 0.18f), 1});
     }
 
-    /** 启动时把紫黑飞翼的 200 个光泽渐变、幸运果实的路径都先建好，第一次飞的时候不用临时分配 */
+    /** 启动时把紫黑飞翼的 200 个光泽渐变、幸运果实与全部静态路径都先建好，游戏过程中零临时分配 */
     static void prewarm() {
         for (int i = 0; i < FEATHERS.length; i++) {
             float L = FEATHERS[i][1] * 1.1f;
             for (int q = 0; q < SHEEN_N; q++) if (darkFeather[i][q] == null) darkFeather[i][q] = darkSheen(L, q);
         }
         luckPaths();
+        staticPaths();
     }
 
     /** dark=true 是紫黑飞翼：飞羽更长更尖、黑紫色，内侧一圈霓虹紫描边，还有流动的虹彩光泽 */
     static void wingShape(Pen p, boolean dark, float t) {
+        staticPaths();
         Canvas c = p.c;
         for (int i = 0; i < FEATHERS.length; i++) {
             float a = FEATHERS[i][0];
@@ -684,10 +761,7 @@ final class Art {
             p.ovalFill(3.5f, -0.85f, 3.4f, 2, 0xd996f0ff);
         }
         c.restore();
-        Path path = p.begin();
-        path.moveTo(5, -4);
-        path.quadTo(14, -12, 25, -11);
-        p.stroke(path, dark ? 0xf2c88cff : 0xcce6b43c, 1.4f);
+        p.stroke(wingHi, dark ? 0xf2c88cff : 0xcce6b43c, 1.4f);
     }
 
     // ---------- 怪物 ----------
@@ -703,6 +777,7 @@ final class Art {
     };
 
     static void monster(Pen p, Monster m, float x, float y, float heroX, float heroY) {
+        staticPaths();
         Canvas c = p.c;
         c.save();
         c.translate(x, y);
@@ -717,13 +792,8 @@ final class Art {
         if (m.kind == Entities.M_BLOB) {
             float sq = 1 + 0.07f * (float) Math.sin(mt * 5);
             c.scale(sq, 1 / sq);
-            for (int s = -1; s <= 1; s += 2) {
-                Path path = p.begin();
-                path.moveTo(s * 9, -17);
-                path.quadTo(s * 15, -28, s * 12, -33);
-                p.stroke(path, INK, 2.2f);
-                p.circleInk(s * 12, -34, 3.2f, 0xfff06a8d, 1.6f);
-            }
+            p.stroke(blobAnt, INK, 2.2f);
+            for (int s = -1; s <= 1; s += 2) p.circleInk(s * 12, -34, 3.2f, 0xfff06a8d, 1.6f);
             for (int s = -1; s <= 1; s += 2) p.ovalInk(s * 13, 21, 8, 4, 0xff6f35a8, 1.8f);
             if (blobGrad == null) blobGrad = Grad.conical(-8, -10, 4, 0, 0, 32, new int[]{0xffc58df0, 0xff8445bf}, null);
             if (flash) p.ovalFill(0, 0, 26, 22, 0xffffffff);
@@ -731,23 +801,16 @@ final class Art {
             p.ovalStroke(0, 0, 26, 22, INK, 2.4f);
             eye(p, -10, -6, 8, lookX, lookY);
             eye(p, 9, -6, 8, lookX, lookY);
-            Path path = p.begin();
-            path.moveTo(-13, 9);
-            for (int i = 0; i < 6; i++) path.lineTo(-13 + (i + 1) * (26f / 6), i % 2 == 0 ? 14 : 8);
-            p.stroke(path, INK, 2);
+            p.stroke(blobMouth, INK, 2);
         } else if (m.kind == Entities.M_FLYER) {
             float fl = (float) Math.sin(mt * 14);
+            int wcol = flash ? 0xffffffff : 0xffa8dcf7;
             for (int s = -1; s <= 1; s += 2) {
                 c.save();
                 c.translate(s * 12, -4);
                 c.rotate(deg(s * (-0.35f + fl * 0.5f)));
-                Path path = p.begin();
-                path.moveTo(0, 0);
-                path.quadTo(s * 18, -22, s * 30, -8);
-                path.quadTo(s * 20, 0, s * 26, 8);
-                path.quadTo(s * 12, 6, 0, 6);
-                path.close();
-                p.fillInk(path, flash ? 0xffffffff : 0xffa8dcf7, 2);
+                if (s < 0) c.scale(-1, 1);
+                p.fillInk(flyerWingR, wcol, 2);
                 c.restore();
             }
             if (flyerGrad == null) flyerGrad = Grad.conical(-5, -6, 3, 0, 0, 22, new int[]{0xff79c9f5, 0xff3a97d8}, null);
@@ -755,16 +818,7 @@ final class Art {
             else p.ovalShader(0, 0, 17, 16, flyerGrad, 1);
             p.ovalStroke(0, 0, 17, 16, INK, 2.3f);
             eye(p, 0, -2, 9, lookX, lookY);
-            Path path = p.begin();
-            path.moveTo(-6, 9);
-            path.lineTo(0, 12);
-            path.lineTo(6, 9);
-            for (int s = -1; s <= 1; s += 2) {
-                path.moveTo(s * 7, 15);
-                path.lineTo(s * 8, 21);
-                path.lineTo(s * 12, 21);
-            }
-            p.stroke(path, INK, 2);
+            p.stroke(flyerBeakClaws, INK, 2);
         } else if (m.kind == Entities.M_OCTO) {
             // 章鱼怪：珊瑚红圆脑袋 + 两只小耳鳍 + 六条摆动的吸盘触手 + 淡淡海蓝能量光晕（提示踩头顶可继承章鱼之力）
             float swim = (float) Math.sin(mt * 4.8f);
@@ -818,18 +872,11 @@ final class Art {
                 p.ovalInk(s * 4.5f, 0, 7.2f, 4.0f, flash ? 0xffffffff : 0xfff0586c, 1.8f);
                 c.restore();
             }
-            Path head = p.begin();
-            head.moveTo(0, -24);
-            head.cubicTo(-19, -24, -25, -10, -22, 4);
-            head.cubicTo(-20, 12, -12, 14, 0, 13.5f);
-            head.cubicTo(12, 14, 20, 12, 22, 4);
-            head.cubicTo(25, -10, 19, -24, 0, -24);
-            head.close();
             if (octoGrad == null)
                 octoGrad = Grad.conical(-7, -14, 3, 0, -4, 28, new int[]{0xffff9478, 0xffe83a58, 0xff9b1942}, new float[]{0, 0.55f, 1});
-            if (flash) p.fill(head, 0xffffffff);
-            else p.fillShader(head, octoGrad, 1);
-            p.stroke(head, INK, 2.3f);
+            if (flash) p.fill(octoHead, 0xffffffff);
+            else p.fillShader(octoHead, octoGrad, 1);
+            p.stroke(octoHead, INK, 2.3f);
             if (!flash) {
                 // 额头高光与发光海蓝斑点
                 c.save();
@@ -855,19 +902,9 @@ final class Art {
             // UFO：光束先画
             if (!m.dead) {
                 if (ufoBeam == null) ufoBeam = Grad.linear(0, 10, 0, 150, 0xb3fff482, 0x00fff482);
-                Path path = p.begin();
-                path.moveTo(-14, 10);
-                path.lineTo(14, 10);
-                path.lineTo(32, 150);
-                path.lineTo(-32, 150);
-                path.close();
-                p.fillShader(path, ufoBeam, 1);
+                p.fillShader(ufoBeamPath, ufoBeam, 1);
             }
-            Path path = p.begin();
-            p.rect.set(-16, -19, 16, 13);
-            path.arcTo(p.rect, 180, 180, true);
-            path.close();
-            p.fillInk(path, 0xe696ebe1, 2);
+            p.fillInk(ufoDomePath, 0xe696ebe1, 2);
             p.ovalInk(0, -9, 7, 8, 0xff7fd957, 1.6f);
             for (int s = -1; s <= 1; s += 2) {
                 c.save();
@@ -896,6 +933,7 @@ final class Art {
     private static RadialGradient holeGrad;
 
     static void hole(Pen p, float x, float y, float r, float t) {
+        staticPaths();
         Canvas c = p.c;
         c.save();
         c.translate(x, y);
@@ -905,19 +943,7 @@ final class Art {
         p.circleShader(0, 0, 28, holeGrad, 1);
         c.scale(1 / k, 1 / k);
         c.rotate(deg(t * 3));
-        Path path = p.begin();
-        for (int i = 0; i < 3; i++) {
-            float base = (i + 1) * TAU / 3;
-            boolean first = true;
-            for (float a = 0; a < 3.2f; a += 0.2f) {
-                float rr = 4 + a * 7;
-                float px = (float) Math.cos(a + base) * rr, py = (float) Math.sin(a + base) * rr;
-                if (first) path.moveTo(px, py);
-                else path.lineTo(px, py);
-                first = false;
-            }
-        }
-        p.stroke(path, 0x47ffffff, 2);
+        p.stroke(holeSpiral, 0x47ffffff, 2);
         c.restore();
     }
 }

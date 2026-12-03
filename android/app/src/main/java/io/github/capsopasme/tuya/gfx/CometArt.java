@@ -72,6 +72,25 @@ final class CometArt {
     private final float[] gx0 = new float[NL], gy0 = new float[NL], gLen = new float[NL], gDeg = new float[NL];
     private final boolean[] has = new boolean[NL];
 
+    private static final int POW_N = 128;
+    private static final float[] POW085 = new float[POW_N + 1];
+
+    static {
+        for (int i = 0; i <= POW_N; i++) POW085[i] = (float) Math.pow(1.0 - (double) i / POW_N, 0.85);
+    }
+
+    private static float pow085(float u) {
+        float f = u * POW_N;
+        int i = (int) f;
+        if (i >= POW_N) return 0;
+        if (i < 0) return 1;
+        return POW085[i] + (POW085[i + 1] - POW085[i]) * (f - i);
+    }
+
+    void prewarm() {
+        init();
+    }
+
     private void init() {
         if (grads[0] != null) return;
         for (int i = 0; i < NL; i++) {
@@ -133,6 +152,7 @@ final class CometArt {
             float[] cfg = LAYERS[L];
             float half = cfg[0], kx = cfg[1], ky = cfg[2], lenK = cfg[3], spread = cfg[4], wob = cfg[5], ph = cfg[6];
             float maxA = MAX_AGE * lenK;
+            float invRamp = 1f / (maxA * 0.35f);
             // 这一层用到的点
             int m = 0;
             for (int i = 0; i < np; i++) {
@@ -149,7 +169,7 @@ final class CometArt {
                     }
                     break;
                 }
-                float w = wob == 0 ? 0 : wob * (float) Math.sin(a * 13 - tclk * 5 + ph) * Math.min(1, a / (maxA * 0.35f));
+                float w = wob == 0 ? 0 : wob * (float) Math.sin(a * 13 - tclk * 5 + ph) * Math.min(1, a * invRamp);
                 lx[m] = bx[i] + bvx[i] * kx * a + w;
                 ly[m] = by[i] + bvy[i] * ky * a;
                 m++;
@@ -158,29 +178,37 @@ final class CometArt {
             if (m < 2) continue;
             Path path = paths[L];
             path.rewind();
-            int ne = 0;
-            // 左边从头到尾，右边从尾到头
-            for (int side = 0; side < 2; side++) {
-                for (int jj = 0; jj < m; jj++) {
-                    int j = side == 0 ? jj : m - 1 - jj;
-                    int j0 = Math.max(0, j - 1), j1 = Math.min(m - 1, j + 1);
-                    float tx = lx[j1] - lx[j0], ty = ly[j1] - ly[j0];
-                    float tl = (float) Math.sqrt(tx * tx + ty * ty);
-                    if (tl < 1e-3f) {
-                        tx = 0;
-                        ty = 1;
-                        tl = 1;
-                    }
-                    float nx = -ty / tl, ny = tx / tl;
-                    float u = clamp((float) j / (m - 1), 0, 1);
-                    float prof = Math.min(1, u / 0.09f + 0.22f) * (float) Math.pow(1 - u, 0.85) * Math.max(0.2f, 1 + spread * u);
-                    float hw = half * prof * (side == 0 ? 1 : -1);
-                    float px = lx[j] + nx * hw, py = ly[j] + ny * hw;
-                    ex[ne] = px;
-                    ey[ne++] = py;
-                    if (px < minX) minX = px;
-                    if (px > maxX) maxX = px;
+            int ne = m * 2;
+            float invM1 = 1f / (m - 1);
+            // 单遍同时写出左右两侧轮廓（左侧 0..m-1，右侧 2m-1..m），切线 / 归一化 / 轮廓宽度计算量减半
+            for (int j = 0; j < m; j++) {
+                int j0 = j > 0 ? j - 1 : 0, j1 = j + 1 < m ? j + 1 : m - 1;
+                float tx = lx[j1] - lx[j0], ty = ly[j1] - ly[j0];
+                float tl2 = tx * tx + ty * ty;
+                float nx, ny;
+                if (tl2 < 1e-6f) {
+                    nx = -1;
+                    ny = 0;
+                } else {
+                    float invTl = 1f / (float) Math.sqrt(tl2);
+                    nx = -ty * invTl;
+                    ny = tx * invTl;
                 }
+                float u = j * invM1;
+                float prof = Math.min(1, u * (1f / 0.09f) + 0.22f) * pow085(u) * Math.max(0.2f, 1 + spread * u);
+                float hw = half * prof;
+                float dxw = nx * hw, dyw = ny * hw;
+                float pLx = lx[j] + dxw, pLy = ly[j] + dyw;
+                float pRx = lx[j] - dxw, pRy = ly[j] - dyw;
+                ex[j] = pLx;
+                ey[j] = pLy;
+                int ri = ne - 1 - j;
+                ex[ri] = pRx;
+                ey[ri] = pRy;
+                if (pLx < minX) minX = pLx;
+                if (pLx > maxX) maxX = pLx;
+                if (pRx < minX) minX = pRx;
+                if (pRx > maxX) maxX = pRx;
             }
             // 用中点二次曲线把折线磨圆
             path.moveTo(ex[0], ey[0]);

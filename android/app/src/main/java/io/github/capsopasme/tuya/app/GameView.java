@@ -319,10 +319,12 @@ final class GameView extends View implements Choreographer.FrameCallback {
             return;
         }
         lastDraw = now;
-        long t0 = System.nanoTime();
-        double dt = Math.min(0.1, Math.max(0, (now - last) / 1e9));
+        if (t0Ns == 0) t0Ns = now;
+        boolean perf = store.perf;
+        long t0 = perf ? System.nanoTime() : 0;
+        double dt = Math.min(0.1, Math.max(0, (now - last) * 1e-9));
         last = now;
-        scene.clock = now / 1e9;
+        scene.clock = (now - t0Ns) * 1e-9;
         ui.t += dt;
         ui.tick(dt);
 
@@ -352,19 +354,20 @@ final class GameView extends View implements Choreographer.FrameCallback {
                 else finishGame();
             }
         }
-        cpuNs += System.nanoTime() - t0;
+        if (perf) cpuNs += System.nanoTime() - t0;
         invalidate();
         perfTick(now, true);
     }
 
-    private long cpuNs;
+    private long t0Ns, cpuNs;
 
     @Override
     protected void onDraw(Canvas c) {
-        long t0 = System.nanoTime();
+        boolean perf = store.perf;
+        long t0 = perf ? System.nanoTime() : 0;
         int s = ui.screen;
         if (s == Ui.PLAY) {
-            scene.draw(c, game, alpha, false, (int) Math.round(shownScore), store.perf ? perfText : null);
+            scene.draw(c, game, alpha, false, (int) Math.round(shownScore), perf ? perfText : null);
             // 开局时场景从纸色里淡入
             if (ui.tIn < 0.35) c.drawColor(Pen.rgba(0xf7f4e1, 1 - (float) ui.tIn / 0.35f));
         } else if (s == Ui.PAUSE || s == Ui.OVER) {
@@ -374,7 +377,7 @@ final class GameView extends View implements Choreographer.FrameCallback {
             ui.draw(c, game.score, newBest);
             if (s == Ui.MENU) scene.warm(c);
         }
-        cpuNs += System.nanoTime() - t0;
+        if (perf) cpuNs += System.nanoTime() - t0;
     }
 
     // ---------- 性能信息 ----------

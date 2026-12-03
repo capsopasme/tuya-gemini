@@ -32,6 +32,26 @@ public final class Hero {
     public int glideCol = GL_GOLD;
     public double sx, sy, tx, ty, t;
 
+    public void reset() {
+        x = y = prevY = vx = vy = px = py = 0;
+        facing = 1;
+        state = NORMAL;
+        stateT = bounceT = shootCd = 0;
+        shootT = 99;
+        aim = -Math.PI / 2;
+        belly = bellyV = b2 = b2V = 0;
+        look = armPose = stretch = spin = 0;
+        scale = 1;
+        shield = 0;
+        shieldKind = 0;
+        lean = leanV = roll = rollV = 0;
+        leanAir = 1;
+        spinDir = 1;
+        axis = glide = glideK = fallK = 0;
+        glideCol = GL_GOLD;
+        sx = sy = tx = ty = t = 0;
+    }
+
     public void copyFrom(Hero o) {
         x = o.x; y = o.y; prevY = o.prevY; vx = o.vx; vy = o.vy; px = o.px; py = o.py;
         facing = o.facing; state = o.state; stateT = o.stateT; bounceT = o.bounceT; shootT = o.shootT;

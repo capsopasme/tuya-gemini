@@ -596,10 +596,12 @@ public final class Sim {
         g.monsters.add(obstacle);
         double y0 = 400;
         double top = y0;
-        boolean entered = false;
+        boolean entered = false, smashed = false, stomped = false;
         for (int i = 0; i < 120 * 7; i++) {
             g.update(DT, 0);
             g.nEvents = 0;
+            if (!stomped && stomp.dead) stomped = true;
+            if (!smashed && obstacle.dead) smashed = true;
             if (!entered && g.dd.state == Hero.OCTOPUS) {
                 entered = true;
                 y0 = g.dd.y;
@@ -612,24 +614,32 @@ public final class Sim {
         }
         double h = y0 - top;
         System.out.printf(Locale.ROOT, "章鱼之力飞行高度 %.0f px（约 %.0f 分）%n", h, h / 2);
-        if (!stomp.dead) fails.add("踩到章鱼怪后它应该死掉");
+        if (!stomped) fails.add("踩到章鱼怪后它应该死掉");
         if (!entered) fails.add("踩到章鱼怪头顶没有触发章鱼之力");
-        if (!obstacle.dead) fails.add("章鱼之力飞行中没有撞碎路上的怪物");
+        if (!smashed) fails.add("章鱼之力飞行中没有撞碎路上的怪物");
         if (!(h >= 4600 && h <= 5400)) fails.add("章鱼之力应飞行 2500 分左右（5000px），实际 " + (h / 2) + " 分");
         if (g.dd.shieldKind != Hero.SHIELD_OCTO) fails.add("章鱼之力结束后应为海蓝护盾");
         if (!(g.dd.glide > 0 || g.dd.glideK > 0)) fails.add("章鱼之力结束后应进入慢落");
 
-        // 关卡生成里会自然刷出章鱼怪
-        int octos = 0;
+        // 关卡生成里会自然刷出更多章鱼怪（普通 / 畅快模式都要够常见）
+        int octos = 0, chillOctos = 0;
         for (int seed = 1; seed <= 20; seed++) {
             Game gg = new Game(new Rng(seed * 4999));
             gg.H = 560;
             gg.reset();
             while (gg.scoreAtY(gg.topY) < 15000) gg.genRow();
             for (Monster m : gg.monsters) if (m.kind == M_OCTO) octos++;
+
+            Game gc = new Game(new Rng(seed * 4999));
+            gc.chill = true;
+            gc.H = 560;
+            gc.reset();
+            while (gc.scoreAtY(gc.topY) < 15000) gc.genRow();
+            for (Monster m : gc.monsters) if (m.kind == M_OCTO) chillOctos++;
         }
-        System.out.printf(Locale.ROOT, "20 局（0~15000 分）共自然刷出章鱼怪 %d 只%n", octos);
-        if (octos == 0) fails.add("关卡生成里没有刷出章鱼怪");
+        System.out.printf(Locale.ROOT, "20 局（0~15000 分）共自然刷出章鱼怪：普通 %d 只，畅快 %d 只%n", octos, chillOctos);
+        if (octos < 80) fails.add("普通模式章鱼怪数量偏少：" + octos);
+        if (chillOctos < 50) fails.add("畅快模式章鱼怪数量偏少：" + chillOctos);
     }
 
     /** 3000..12000 分之间生成的道具数量（lucky = 整段都在幸运果实生效中） */

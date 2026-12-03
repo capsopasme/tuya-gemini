@@ -41,10 +41,17 @@ public final class Entities {
         public boolean used, fired;
 
         public Item(int type, double ox) {
+            set(type, ox);
+        }
+
+        public void set(int type, double ox) {
             this.type = type;
             this.ox = ox;
             this.w = ITEM_SIZE[type][0];
             this.h = ITEM_SIZE[type][1];
+            this.t = 0;
+            this.used = false;
+            this.fired = false;
         }
     }
 
@@ -69,6 +76,13 @@ public final class Entities {
             this.x = x;
             this.y = y;
             this.r = r;
+        }
+
+        public void set(double x, double y, double r) {
+            this.x = x;
+            this.y = y;
+            this.r = r;
+            this.t = 0;
         }
     }
 

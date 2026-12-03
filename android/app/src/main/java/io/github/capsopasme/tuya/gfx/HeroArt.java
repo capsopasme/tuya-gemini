@@ -7,10 +7,10 @@ import static io.github.capsopasme.tuya.gfx.Pen.clamp;
 import static io.github.capsopasme.tuya.gfx.Pen.lerp;
 
 import android.graphics.Canvas;
-import android.graphics.DashPathEffect;
 import android.graphics.Matrix;
 import android.graphics.Path;
 import android.graphics.RadialGradient;
+import android.graphics.RectF;
 
 import io.github.capsopasme.tuya.game.C;
 import io.github.capsopasme.tuya.game.Hero;
@@ -45,6 +45,15 @@ public final class HeroArt {
     HeroArt(Pen p) {
         this.p = p;
         dragon = new DragonArt(p);
+        for (int i = 0; i < GHOST_CACHE; i++) {
+            gcPath[i] = new Path();
+            gcMat[i] = new Matrix();
+        }
+    }
+
+    void prewarm() {
+        initStaticPaths();
+        dragon.prewarm();
     }
 
     static void geom(Hero d, Geom g) {
@@ -140,7 +149,7 @@ public final class HeroArt {
         path.addOval(RECT, Path.Direction.CW);
     }
 
-    private static final android.graphics.RectF RECT = new android.graphics.RectF();
+    private static final RectF RECT = new RectF();
 
     // ---------- 身体倾斜 / 旋转 ----------
     final Matrix lean = new Matrix(), spin = new Matrix(), body = new Matrix(), leanInv = new Matrix();
@@ -162,35 +171,86 @@ public final class HeroArt {
         body.preConcat(spin);
     }
 
-    // ---------- 残影：一层半透明剪影 ----------
-    final Path ghostPath = new Path();
-    final Matrix ghostM = new Matrix();
+    // ---------- 残影：按静态姿态快照缓存 Path + Matrix，存活的几十帧内直接命中 Skia GPU 路径缓存 ----------
+    private static final int GHOST_CACHE = 16;
+    private final Hero[] gcHero = new Hero[GHOST_CACHE];
+    private final double[] gcT = new double[GHOST_CACHE], gcX = new double[GHOST_CACHE], gcY = new double[GHOST_CACHE];
+    private final double[] gcLean = new double[GHOST_CACHE], gcRoll = new double[GHOST_CACHE];
+    private final Path[] gcPath = new Path[GHOST_CACHE];
+    private final Matrix[] gcMat = new Matrix[GHOST_CACHE];
+    private int gcNext;
 
     void ghost(Hero d, float x, float y, float alpha, int col) {
         if (d.state == Hero.DRAGON) return;
+        int slot = -1;
+        for (int i = 0; i < GHOST_CACHE; i++) {
+            if (gcHero[i] == d && gcT[i] == d.t && gcX[i] == d.x && gcY[i] == d.y && gcLean[i] == d.lean && gcRoll[i] == d.roll) {
+                slot = i;
+                break;
+            }
+        }
+        if (slot < 0) {
+            slot = gcNext;
+            gcNext = (gcNext + 1) & (GHOST_CACHE - 1);
+            gcHero[slot] = d;
+            gcT[slot] = d.t;
+            gcX[slot] = d.x;
+            gcY[slot] = d.y;
+            gcLean[slot] = d.lean;
+            gcRoll[slot] = d.roll;
+            Geom g = ghostGeom;
+            geom(d, g);
+            float ln = (float) d.lean, roll = (float) d.roll, air = (float) d.leanAir;
+            Matrix m = gcMat[slot];
+            m.reset();
+            if (Math.abs(ln) > 1e-4f) m.setRotate(deg(ln), g.legs[1][0] * clamp(ln / 0.2f, -1, 1) * (1 - air), lerp(FOOT_Y, g.by, air));
+            if (Math.abs(roll) > 1e-4f) m.preRotate(deg(roll), 0, g.by);
+            starPath(gcPath[slot], g, 1.5f, 4);
+        }
         Canvas c = p.c;
         c.save();
         c.translate(x, y);
         c.scale(HS, HS);
-        Geom g = ghostGeom;
-        geom(d, g);
-        float ln = (float) d.lean, roll = (float) d.roll, air = (float) d.leanAir;
-        ghostM.reset();
-        if (Math.abs(ln) > 1e-4f) ghostM.setRotate(deg(ln), g.legs[1][0] * clamp(ln / 0.2f, -1, 1) * (1 - air), lerp(FOOT_Y, g.by, air));
-        if (Math.abs(roll) > 1e-4f) ghostM.preRotate(deg(roll), 0, g.by);
-        c.concat(ghostM);
-        starPath(ghostPath, g, 1.5f, 4);
-        p.fill(ghostPath, Pen.rgba(col, alpha));
+        c.concat(gcMat[slot]);
+        p.fill(gcPath[slot], Pen.rgba(col, alpha));
         c.restore();
     }
 
-    // ---------- 飞翼：两只大翅膀长在背后 ----------
+    // ---------- 静态路径与渐变缓存 ----------
     private RadialGradient wingGlowGold, wingGlowDark, octoGlow, octoCrownGrad;
     private final RadialGradient[] shieldGrad = new RadialGradient[6];
     private static final int[] SHIELD_EDGE = {0x73ffe278, 0x73a050ff, 0x80ff6e96, 0x80ff6a2a, 0x80a8d0ff, 0x8046e6d8};
     private static final int[] SHIELD_DASH = {0xe6f0be32, 0xf2be82ff, 0xf2ff7aa0, 0xf2ffb04a, 0xf2e8f4ff, 0xf27ef7ee};
-    private static final DashPathEffect DASH_RING = new DashPathEffect(new float[]{5, 7}, 0);
-    private static final DashPathEffect DASH_SHIELD = new DashPathEffect(new float[]{7, 5}, 0);
+    private static Path darkWingRing, darkWingTicks, shieldDashPath, octoCapPath, propCapPath, deadStarPath;
+
+    private static void initStaticPaths() {
+        if (deadStarPath != null) return;
+        darkWingRing = Pen.dashedCircle(44, 5, 7);
+        shieldDashPath = Pen.dashedCircle(36, 7, 5);
+        Path tk = new Path();
+        for (int i = 0; i < 12; i++) {
+            float a = (i * TAU) / 12;
+            float ca = (float) Math.cos(a), sa = (float) Math.sin(a);
+            float r1 = i % 3 == 0 ? 56 : 52;
+            tk.moveTo(ca * 49, sa * 49);
+            tk.lineTo(ca * r1, sa * r1);
+        }
+        darkWingTicks = tk;
+        Path cap = new Path();
+        cap.moveTo(-12, 1);
+        cap.cubicTo(-14, -10, -8, -17, 0, -17);
+        cap.cubicTo(8, -17, 14, -10, 12, 1);
+        cap.quadTo(0, 3.5f, -12, 1);
+        cap.close();
+        octoCapPath = cap;
+        Path pc = new Path();
+        pc.arcTo(new RectF(-11, -11, 11, 11), 180, 180, true);
+        pc.close();
+        propCapPath = pc;
+        Path ds = new Path();
+        Pen.star(ds, 0, 0, 6);
+        deadStarPath = ds;
+    }
 
     // 章鱼之力触手参数：{根部x, 中段x偏移, 末端x, 末端y偏移, 相位, 线宽, 颜色}
     private static final float[][] HERO_OCTO_TENT = {
@@ -257,6 +317,7 @@ public final class HeroArt {
 
     /** 章鱼之力（前景）：扣在头顶手臂上的章鱼灵冠 + 绕身漂浮的海蓝水泡 */
     void octopusFront(Hero d, Geom g) {
+        initStaticPaths();
         Canvas c = p.c;
         float t = (float) d.t;
         float open = clamp((float) d.stateT / 0.2f, 0, 1);
@@ -274,17 +335,11 @@ public final class HeroArt {
             p.ovalInk(s * 3.5f, 0, 5.2f, 2.8f, 0xfff0586c, 1.6f);
             c.restore();
         }
-        // 章鱼冠帽
-        Path cap = p.begin();
-        cap.moveTo(-12, 1);
-        cap.cubicTo(-14, -10, -8, -17, 0, -17);
-        cap.cubicTo(8, -17, 14, -10, 12, 1);
-        cap.quadTo(0, 3.5f, -12, 1);
-        cap.close();
+        // 章鱼冠帽（静态路径复用）
         if (octoCrownGrad == null)
             octoCrownGrad = Grad.conical(-4, -10, 2, 0, -6, 18, new int[]{0xffff987c, 0xffe83a58, 0xff9b1942}, new float[]{0, 0.55f, 1});
-        p.fillShader(cap, octoCrownGrad, 1);
-        p.stroke(cap, INK, 1.9f);
+        p.fillShader(octoCapPath, octoCrownGrad, 1);
+        p.stroke(octoCapPath, INK, 1.9f);
         // 帽檐海蓝光点与高光
         p.circle(0, -6, 2.4f, 0xff7ef7ee);
         p.circle(-5.5f, -3.5f, 1.5f, 0xcc9efcf2);
@@ -308,6 +363,7 @@ public final class HeroArt {
     }
 
     void wings(Hero d, Geom g, boolean dark) {
+        initStaticPaths();
         Canvas c = p.c;
         float T = (float) (dark ? C.DARK_T : C.WING_T);
         float left = T - (float) d.stateT;
@@ -334,19 +390,9 @@ public final class HeroArt {
             float ga0 = p.ga;
             p.ga = ga0 * open;
             c.rotate(deg(-t * 1.6f));
-            p.stroke.setPathEffect(DASH_RING);
-            p.circleStroke(0, 0, 44, 0xb3c896ff, 1.6f);
-            p.stroke.setPathEffect(null);
+            p.stroke(darkWingRing, 0xb3c896ff, 1.6f);
             c.rotate(deg(t * 2.8f));
-            Path path = p.begin();
-            for (int i = 0; i < 12; i++) {
-                float a = (i * TAU) / 12;
-                float ca = (float) Math.cos(a), sa = (float) Math.sin(a);
-                float r1 = i % 3 == 0 ? 56 : 52;
-                path.moveTo(ca * 49, sa * 49);
-                path.lineTo(ca * r1, sa * r1);
-            }
-            p.stroke(path, 0x8cff78eb, 1.5f);
+            p.stroke(darkWingTicks, 0x8cff78eb, 1.5f);
             p.ga = ga0;
             c.restore();
         }
@@ -384,15 +430,14 @@ public final class HeroArt {
                 else path.lineTo(px, py);
             }
             if (k > 0.001f) p.stroke(path, Pen.rgba(cols[i], 0.6f * k), 2.6f * k);
-            path = p.begin();
-            Pen.star(path, (float) Math.cos(a0) * 40, (float) Math.sin(a0) * 13, 2.2f + 2.6f * k);
-            p.fill(path, Pen.rgba(0xffffff, k));
+            Art.starFill(p, (float) Math.cos(a0) * 40, (float) Math.sin(a0) * 13, 2.2f + 2.6f * k, Pen.rgba(0xffffff, k));
         }
         c.restore();
     }
 
     /** 飞翼结束后的护盾：一圈闪烁的光环，快结束时闪得更快 */
     void shield(Hero d, Geom g) {
+        initStaticPaths();
         Canvas c = p.c;
         float t = (float) d.t;
         float fade = clamp((float) d.shield / 0.4f, 0, 1);
@@ -409,12 +454,13 @@ public final class HeroArt {
         }
         Grad.place(gr, 0, g.by, r, r);
         p.circleShader(0, g.by, r, gr, 1);
-        // 虚线一路往前转（转画布，不用每帧新建虚线效果）
+        // 静态虚线圆旋转缩放，零 CPU DashPathEffect 开销
         c.save();
-        c.rotate(deg(t * 30 / r), 0, g.by);
-        p.stroke.setPathEffect(DASH_SHIELD);
-        p.circleStroke(0, g.by, r, SHIELD_DASH[kind], 2.4f);
-        p.stroke.setPathEffect(null);
+        c.translate(0, g.by);
+        c.rotate(deg(t * 30 / r));
+        float rk = r / 36f;
+        c.scale(rk, rk);
+        p.stroke(shieldDashPath, SHIELD_DASH[kind], 2.4f / rk);
         c.restore();
         p.ga = ga0;
     }
@@ -519,9 +565,7 @@ public final class HeroArt {
             c.translate(0, 24);
             extraScale = sc;
         } else if (st == Hero.DEAD) {
-            c.translate(0, -24);
-            c.rotate(deg((float) Math.sin(d.spin) * 0.25f));
-            c.translate(0, 24);
+            c.rotate(deg((float) Math.sin(d.spin) * 0.25f), 0, -24);
         }
         Geom g = geom;
         geom(d, g);
@@ -579,12 +623,12 @@ public final class HeroArt {
 
         // 螺旋桨帽：扣在头顶那条手臂的尖上
         if (st == Hero.PROPELLER) {
+            initStaticPaths();
             float hx = g.top[0], hy = g.top[1] - 2;
-            Path hp = p.begin();
-            p.rect.set(hx - 11, hy - 11, hx + 11, hy + 11);
-            hp.arcTo(p.rect, 180, 180, true);
-            hp.close();
-            p.fillInk(hp, 0xffef5b5b, 2);
+            c.save();
+            c.translate(hx, hy);
+            p.fillInk(propCapPath, 0xffef5b5b, 2);
+            c.restore();
             p.rrInk(hx - 12, hy - 1, 24, 4.4f, 2, 0xff3d86d6, 1.8f);
             p.line(hx, hy - 11, hx, hy - 15, INK, 2.2f);
             float bw = 15 * Math.abs((float) Math.cos(d.t * 38));
@@ -593,11 +637,13 @@ public final class HeroArt {
 
         // 撞到怪物后头上转圈的星星
         if (st == Hero.DEAD) {
+            initStaticPaths();
             for (int i = 0; i < 3; i++) {
                 float a = (float) d.t * 6 + (i * TAU) / 3;
-                Path sp = p.begin();
-                Pen.star(sp, g.top[0] + (float) Math.cos(a) * 20, topY - 4 + (float) Math.sin(a) * 5, 6);
-                p.fillInk(sp, 0xffffd93b, 1.3f);
+                c.save();
+                c.translate(g.top[0] + (float) Math.cos(a) * 20, topY - 4 + (float) Math.sin(a) * 5);
+                p.fillInk(deadStarPath, 0xffffd93b, 1.3f);
+                c.restore();
             }
         }
         c.restore();

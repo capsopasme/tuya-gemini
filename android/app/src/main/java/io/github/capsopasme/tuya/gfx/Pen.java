@@ -239,12 +239,32 @@ public final class Pen {
         return text.measureText(s);
     }
 
-    private final Paint.FontMetrics fm = new Paint.FontMetrics();
+    /** 预生成虚线圆静态 Path：替代每帧跑 CPU DashPathEffect，让 Skia 直接缓存 GPU 顶点 */
+    public static Path dashedCircle(float r, float dash, float gap) {
+        Path p = new Path();
+        RectF rc = new RectF(-r, -r, r, r);
+        float c = (float) (Math.PI * 2 * r);
+        float period = dash + gap;
+        int n = Math.max(4, Math.round(c / period));
+        float step = 360f / n;
+        float sweep = step * (dash / period);
+        for (int i = 0; i < n; i++) p.addArc(rc, i * step, sweep);
+        return p;
+    }
 
-    /** 让 y 成为文字的垂直中线（Canvas2D 的 textBaseline = middle） */
+    private final Paint.FontMetrics fm = new Paint.FontMetrics();
+    private Typeface midTf;
+    private float midSize = -1, midVal;
+
+    /** 让 y 成为文字的垂直中线（Canvas2D 的 textBaseline = middle），按字体+字号缓存避免每帧跨 JNI 取 FontMetrics */
     private float middle(Paint p) {
+        Typeface tf = p.getTypeface();
+        float sz = p.getTextSize();
+        if (tf == midTf && sz == midSize) return midVal;
         p.getFontMetrics(fm);
-        return -(fm.ascent + fm.descent) / 2f;
+        midTf = tf;
+        midSize = sz;
+        return midVal = -(fm.ascent + fm.descent) / 2f;
     }
 
     public static int clamp255(float a) {

@@ -46,8 +46,12 @@ final class Sprites {
         return f;
     }
 
-    // HUD 图标
-    private Sp hudHeart, hudLuck;
+    // HUD 图标与预烘焙文字（等宽数字彻底消除分数跳动引发的生命图标闪烁，同时省掉每帧文字排版）
+    private Sp hudHeart, hudLuck, hudChill, bullet, puffSp, featherW, featherD;
+    private final Sp[] scoreDig = new Sp[10];
+    private final Sp[] livesTxt = new Sp[C.MAX_LIVES + 1];
+    float digitAdv, livesTextW, chillW;
+    static final float FEATH_R = 6, PUFF_R = 8;
 
     private final Sp[] plat = new Sp[4];
     private final Sp[] items = new Sp[4];
@@ -82,6 +86,46 @@ final class Sprites {
         }
         hudHeart = make(-10, -11, 20, 21, () -> Art.lifeIcon(pen, 0, 0, 7.5f));
         hudLuck = make(-15, -20, 30, 34, () -> Art.luckFruit(pen, 9));
+        bullet = make(-7, -7, 14, 14, () -> pen.circleInk(0, 0, 4.6f, 0xfffffdf0, 1.7f));
+        // 等宽分数字体贴图（0..9 取最大字宽统一排版，分数怎么涨宽度都绝不抖动）
+        float maxDw = 0;
+        for (int d = 0; d < 10; d++) maxDw = Math.max(maxDw, pen.measure(Integer.toString(d), 24, Pen.BOLD));
+        digitAdv = (float) Math.ceil(maxDw * 2f) * 0.5f;
+        for (int d = 0; d < 10; d++) {
+            final String ds = Integer.toString(d);
+            scoreDig[d] = make(-1, -15, digitAdv + 2, 30, () -> pen.text(ds, digitAdv * 0.5f, 0, 24, 0xff3d3d34, Paint.Align.CENTER, Pen.BOLD));
+        }
+        // 生命数字“× 1”..“× 9”统一宽度贴图
+        float maxLw = 0;
+        for (int n = 1; n <= C.MAX_LIVES; n++) maxLw = Math.max(maxLw, pen.measure("× " + n, 16, Pen.BOLD));
+        livesTextW = (float) Math.ceil(maxLw);
+        for (int n = 1; n <= C.MAX_LIVES; n++) {
+            final String ls = "× " + n;
+            livesTxt[n] = make(-1, -11, livesTextW + 3, 22, () -> pen.text(ls, 0, 0, 16, 0xffd8385e, Paint.Align.LEFT, Pen.BOLD));
+        }
+        // “畅快”顶栏标签贴图
+        chillW = pen.measure("畅快", 13, Pen.BOLD) + 12;
+        hudChill = make(-2, -12, chillW + 4, 24, () -> {
+            pen.rr(0, -10, chillW, 20, 10, 0xe6ffc446);
+            pen.rrStroke(0, -10, chillW, 20, 10, 0xcc965f14, 1.4f);
+            pen.text("畅快", chillW / 2, 1, 13, 0xff6a3f0c, Paint.Align.CENTER, Pen.BOLD);
+        });
+        // 粒子贴图：尘土泡、白/暗羽毛（mipmap，避免大爆发时逐个 save/rotate/oval/stroke）
+        float pm = PUFF_R + 3;
+        puffSp = makeMip(-pm, -pm, 2 * pm, 2 * pm, () -> {
+            pen.circle(0, 0, PUFF_R, 0xfffffdf3);
+            pen.circleStroke(0, 0, PUFF_R, 0x8c5f6e64, 1.3f);
+        });
+        float fw = FEATH_R * 2.8f, fh = FEATH_R * 1.4f;
+        featherW = makeMip(-fw, -fh, 2 * fw, 2 * fh, () -> {
+            pen.ovalInk(0, 0, FEATH_R * 1.9f, FEATH_R * 0.75f, 0xfffffdf2, 1.2f);
+            pen.line(-FEATH_R * 2.4f, 0, FEATH_R * 1.5f, 0, 0xe6c8a03c, 1);
+        });
+        featherD = makeMip(-fw, -fh, 2 * fw, 2 * fh, () -> {
+            pen.ovalFill(0, 0, FEATH_R * 1.9f, FEATH_R * 0.75f, 0xff2a1242);
+            pen.ovalStroke(0, 0, FEATH_R * 1.9f, FEATH_R * 0.75f, 0xd9c896ff, 1.2f);
+            pen.line(-FEATH_R * 2.4f, 0, FEATH_R * 1.5f, 0, 0xcc82f0ff, 1);
+        });
         // 方格：一个格子做成整数像素的小贴图平铺，一条线压在格子边界上（上下左右各一半）
         int n = Math.max(4, Math.round(20 * k));
         gridN = n;
@@ -198,6 +242,48 @@ final class Sprites {
             tint.setAlpha(ink >>> 24);
             c.drawBitmap(shInk[kind].b, sm, tint);
         }
+    }
+
+    /** 飘落羽毛贴图：一次 drawBitmap 完成，无需 save/restore/oval/line */
+    void feather(Canvas c, boolean dark, float x, float y, float r, float rotDeg, float alpha, Paint p) {
+        Sp s = dark ? featherD : featherW;
+        float sc = r / FEATH_R;
+        sm.setScale(s.w / s.bw * sc, s.h / s.bh * sc);
+        sm.postTranslate(s.x0 * sc, s.y0 * sc);
+        if (rotDeg != 0) sm.postRotate(rotDeg);
+        sm.postTranslate(x, y);
+        p.setAlpha(Pen.clamp255(alpha));
+        c.drawBitmap(s.b, sm, p);
+    }
+
+    void puff(Canvas c, float x, float y, float r, float alpha, Paint p) {
+        p.setAlpha(Pen.clamp255(alpha));
+        blitScaled(c, puffSp, x, y, r / PUFF_R, p);
+    }
+
+    void bullet(Canvas c, float x, float y, Paint p) {
+        blit(c, bullet, x, y, p);
+    }
+
+    /** 等宽数字分数贴图：逐位按固定步进 digitAdv 贴出，完全无闪烁、无文字排版 */
+    void score(Canvas c, char[] buf, int len, float x, float cy, Paint p) {
+        p.setAlpha(255);
+        for (int i = 0; i < len; i++) {
+            int d = buf[i] - '0';
+            if (d >= 0 && d <= 9) blit(c, scoreDig[d], x + i * digitAdv, cy, p);
+        }
+    }
+
+    void hudLivesText(Canvas c, int n, float x, float cy, Paint p) {
+        if (n >= 1 && n <= C.MAX_LIVES) {
+            p.setAlpha(255);
+            blit(c, livesTxt[n], x, cy, p);
+        }
+    }
+
+    void hudChill(Canvas c, float x, float cy, Paint p) {
+        p.setAlpha(255);
+        blit(c, hudChill, x, cy, p);
     }
 
     /** HUD 图标：中心 (x, y)，缩放 scale，透明度由画笔决定 */

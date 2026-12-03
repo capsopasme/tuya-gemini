@@ -102,9 +102,11 @@ public final class Game {
         camY = 0;
         maxH = 0;
         score = 0;
-        platPool.addAll(platforms);
+        for (int i = 0; i < platforms.size(); i++) recyclePlatform(platforms.get(i));
         platforms.clear();
+        monPool.addAll(monsters);
         monsters.clear();
+        holePool.addAll(holes);
         holes.clear();
         bulletPool.addAll(bullets);
         bullets.clear();
@@ -132,7 +134,7 @@ public final class Game {
         lastX = W / 2;
         addPlatform(P_NORMAL, W / 2, baseY);
         Hero d = dd;
-        d.copyFrom(new Hero());
+        d.reset();
         d.x = W / 2;
         d.y = baseY;
         d.prevY = baseY;
@@ -152,8 +154,11 @@ public final class Game {
         return clamp(sc / 12000, 0, 1);
     }
 
-    // 对象池：平台、子弹、碎片、火星移出列表时放回来，游戏过程中不再新建
+    // 对象池：平台、道具、怪物、黑洞、子弹、碎片、火星移出列表时放回来，游戏过程中彻底不再新建
     private final ArrayList<Platform> platPool = new ArrayList<>(64);
+    private final ArrayList<Item> itemPool = new ArrayList<>(32);
+    private final ArrayList<Monster> monPool = new ArrayList<>(16);
+    private final ArrayList<Hole> holePool = new ArrayList<>(16);
     private final ArrayList<Bullet> bulletPool = new ArrayList<>(32);
     private final ArrayList<Debris> debrisPool = new ArrayList<>(16);
     private final ArrayList<Spark> sparkPool = new ArrayList<>(32);
@@ -161,6 +166,28 @@ public final class Game {
     private static <T> T take(ArrayList<T> pool) {
         int n = pool.size();
         return n > 0 ? pool.remove(n - 1) : null;
+    }
+
+    private void recyclePlatform(Platform p) {
+        if (p.item != null) {
+            itemPool.add(p.item);
+            p.item = null;
+        }
+        platPool.add(p);
+    }
+
+    Item newItem(int type, double ox) {
+        Item it = take(itemPool);
+        if (it == null) it = new Item(type, ox);
+        else it.set(type, ox);
+        return it;
+    }
+
+    Hole newHole(double x, double y, double r) {
+        Hole h = take(holePool);
+        if (h == null) h = new Hole(x, y, r);
+        else h.set(x, y, r);
+        return h;
     }
 
     Bullet newBullet() {
@@ -191,11 +218,14 @@ public final class Game {
     }
 
     public Monster makeMonster(int kind, double x, double y) {
-        Monster m = new Monster();
+        Monster m = take(monPool);
+        if (m == null) m = new Monster();
         m.kind = kind;
-        m.x = m.x0 = x;
-        m.y = m.y0 = y;
+        m.x = m.x0 = m.px = x;
+        m.y = m.y0 = m.py = y;
         m.t = rand(0, 6);
+        m.flash = m.vx = m.vy = m.rot = m.amp = m.sp = 0;
+        m.dead = false;
         if (kind == M_BLOB) {
             m.w = 52;
             m.h = 44;
@@ -226,7 +256,7 @@ public final class Game {
     }
 
     private static final int K_HOLE = 4;
-    private final int[] kinds = new int[6];
+    private final int[] kinds = new int[9];
 
     public void genRow() {
         double prevTop = topY;
@@ -239,15 +269,20 @@ public final class Game {
 
         // 怪物 / 黑洞（两次之间至少隔一段距离，且主平台会避开它；畅快模式更晚、更稀）
         double hzFrom = chill ? C.CHILL_HAZARD_FROM : 1100;
-        double hzGap = chill ? C.CHILL_HAZARD_GAP : 650;
-        double hzP = chill ? C.CHILL_HAZARD_P : 0.06;
+        double hzGap = chill ? C.CHILL_HAZARD_GAP : 560;
+        double hzP = chill ? C.CHILL_HAZARD_P : 0.072;
         boolean avoid = false;
         double avoidX = 0;
         if (sc > hzFrom && lastHazardY - y > hzGap && rng.next() < hzP) {
             int nk = 0;
             kinds[nk++] = M_BLOB;
+            if (sc > 1400) {
+                kinds[nk++] = M_OCTO;
+                kinds[nk++] = M_OCTO;
+                kinds[nk++] = M_OCTO;
+            }
             if (sc > 2200) kinds[nk++] = M_FLYER;
-            if (sc > 2500) kinds[nk++] = M_OCTO;
+            if (sc > 2400) kinds[nk++] = M_OCTO;
             if (sc > 3200) kinds[nk++] = M_UFO;
             if (sc > 3800) {
                 kinds[nk++] = K_HOLE;
@@ -258,8 +293,15 @@ public final class Game {
             avoid = true;
             avoidX = hx;
             lastHazardY = y;
-            if (kind == K_HOLE) holes.add(new Hole(hx, y - 28, 28));
+            if (kind == K_HOLE) holes.add(newHole(hx, y - 28, 28));
             else monsters.add(makeMonster(kind, hx, y - (kind == M_UFO ? 70 : 34)));
+        } else if (chill && sc > 1400 && lastHazardY - y > 950 && rng.next() < 0.04) {
+            // 畅快模式里危险稀疏，但章鱼怪踩到是奖励，额外多刷一些
+            double hx = rand(50, W - 50);
+            avoid = true;
+            avoidX = hx;
+            lastHazardY = y;
+            monsters.add(makeMonster(M_OCTO, hx, y - 34));
         }
 
         // 主平台（一定是安全的，保证路线可达）
@@ -332,7 +374,7 @@ public final class Game {
             else if (r2 < acc + ps) it = I_SPRING;
             if (it >= 0) {
                 double lim = half - ITEM_SIZE[it][0] / 2 - 2;
-                p.item = new Item(it, rand(-lim, lim));
+                p.item = newItem(it, rand(-lim, lim));
             }
         }
 
@@ -1321,7 +1363,7 @@ public final class Game {
             m.vy = -560;
             m.vx = (wrapDx(m.x, d.x) >= 0 ? 1 : -1) * 200;
         }
-        if (h != null) holes.remove(h);
+        if (h != null && holes.remove(h)) holePool.add(h);
         d.state = NORMAL;
         d.stateT = 0;
         d.scale = 1;
@@ -1392,7 +1434,7 @@ public final class Game {
         for (int i = holes.size() - 1; i >= 0; i--) {
             Hole h = holes.get(i);
             if (h.y < top || h.y > bot) continue;
-            holes.remove(i);
+            holePool.add(holes.remove(i));
             dragonBlastFx(h.x, h.y, 0.05 + 0.05 * n++);
         }
         if (n > 0) sfx(Snd.SMASH);
@@ -1881,7 +1923,7 @@ public final class Game {
             double dy = cy - h.y;
             double rr = h.r + R;
             if (dx * dx + dy * dy < rr * rr) {
-                holes.remove(i);
+                holePool.add(holes.remove(i));
                 smashFx(h.x, h.y);
                 sfx(Snd.SMASH);
             }
@@ -2028,7 +2070,7 @@ public final class Game {
             }
             if (p.dead) p.fade += dt;
             if (p.item != null && p.item.fired) p.item.t += dt;
-            if (p.y > bottom + 80 || (p.dead && p.fade > 0.3)) platPool.add(platforms.remove(i));
+            if (p.y > bottom + 80 || (p.dead && p.fade > 0.3)) recyclePlatform(platforms.remove(i));
         }
 
         for (int i = monsters.size() - 1; i >= 0; i--) {
@@ -2073,13 +2115,13 @@ public final class Game {
                 }
                 m.y = m.y0 + Math.sin(m.t * 1.5) * 8;
             }
-            if (m.y > bottom + 160) monsters.remove(i);
+            if (m.y > bottom + 160) monPool.add(monsters.remove(i));
         }
 
         for (int i = holes.size() - 1; i >= 0; i--) {
             Hole h = holes.get(i);
             h.t += dt;
-            if (h.y > bottom + 100) holes.remove(i);
+            if (h.y > bottom + 100) holePool.add(holes.remove(i));
         }
 
         for (int i = bullets.size() - 1; i >= 0; i--) {
@@ -2107,7 +2149,7 @@ public final class Game {
                 for (int j = holes.size() - 1; j >= 0; j--) {
                     Hole h = holes.get(j);
                     if (Math.hypot(b.x - h.x, b.y - h.y) < h.r + 12) {
-                        holes.remove(j);
+                        holePool.add(holes.remove(j));
                         dragonBlastFx(h.x, h.y, 0);
                         sfx(Snd.BOOM);
                         hit = true;
