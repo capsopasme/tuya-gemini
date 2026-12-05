@@ -374,6 +374,22 @@ final class Synth {
                 tone(TRIANGLE, 233, 220, 0.4, 0.18, 0.4);
                 tone(SAW, 117, 110, 0.4, 0.04, 0.4);
                 break;
+            case Snd.DOOM:
+                // 吃到倒霉蘑菇：“噗”一声孢子 + 一串往下滑、走音的长号
+                noise(0.12, 0.25, 1400, 0);
+                tone(SINE, 220, 120, 0.2, 0.25, 0);
+                tone(SAW, 392, 370, 0.22, 0.05, 0.12);
+                tone(TRIANGLE, 392, 370, 0.22, 0.14, 0.12);
+                tone(SAW, 349, 330, 0.22, 0.05, 0.34);
+                tone(TRIANGLE, 349, 330, 0.22, 0.14, 0.34);
+                tone(SAW, 330, 247, 0.6, 0.05, 0.56);
+                tone(TRIANGLE, 330, 247, 0.6, 0.16, 0.56);
+                break;
+            case Snd.CRUMBLE:
+                // 倒霉时踩碎平台：一声闷闷的碎裂
+                noise(0.18, 0.3, 1100, 0);
+                tone(SQUARE, 160, 70, 0.14, 0.06, 0);
+                break;
             case Snd.CLICK:
                 tone(TRIANGLE, 600, 600, 0.05, 0.12, 0);
                 break;

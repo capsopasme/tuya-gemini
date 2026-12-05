@@ -975,7 +975,7 @@ final class Art {
     }
 
     /** 一条章鱼触手：沿一根脊线采样，行波从根传到尖，尖端卷起；两侧按“根粗尖细”的轮廓连成一个填充形状，再沿内侧排吸盘 */
-    private static void octoArm(Pen p, float[] a, float mt, float ph, float pk, boolean flash) {
+    static void octoArm(Pen p, float[] a, float mt, float ph, float pk, boolean flash) {
         float rx = a[0], ry = a[1], spread = a[2], len = a[3], w0 = a[4], curl = a[5], aph = a[6];
         boolean outer = a[7] > 0.5f;
         // 收拢时张开角变小、触手被拉长；张开时角度大、稍微缩短
@@ -1205,6 +1205,104 @@ final class Art {
             float ex = x + (float) Math.sin(t * 2.6f + i * 2.3f) * (6 + u * 8) + (i - 1) * 6;
             float ey = cy - 18 - u * 22;
             p.circle(ex, ey, 1.5f * (1 - u) + 0.4f, Pen.rgba(i == 1 ? 0xffd0d6 : 0xff3a52, 1 - u));
+        }
+    }
+
+    // ---------- 倒霉蘑菇 ----------
+    // 紫黑色的毒蘑菇：伞盖上几颗发光的毒绿斑点，伞褶一圈细线，淡紫色的蘑菇柄上一张哭丧脸，头上飘着一小朵乌云
+    private static Path doomCap, doomGills, doomCloud;
+    private static LinearGradient doomCapGrad, doomStemGrad;
+    private static RadialGradient doomAura;
+    private static final float[][] DOOM_SPOTS = {{-6.5f, -10.5f, 2.2f}, {3.5f, -13.5f, 1.8f}, {8.5f, -8, 1.6f}, {-1, -8.5f, 1.3f}, {-10, -6, 1.2f}};
+
+    private static void doomPaths() {
+        if (doomCap != null) return;
+        Path c = new Path();
+        c.moveTo(-13, -4);
+        c.cubicTo(-13.5f, -13, -7, -17.5f, 0, -17.5f);
+        c.cubicTo(7, -17.5f, 13.5f, -13, 13, -4);
+        c.quadTo(9.5f, -2.2f, 6.5f, -3.4f);
+        c.quadTo(3.2f, -1.8f, 0, -3.2f);
+        c.quadTo(-3.2f, -1.8f, -6.5f, -3.4f);
+        c.quadTo(-9.5f, -2.2f, -13, -4);
+        c.close();
+        doomCap = c;
+        Path g = new Path();
+        for (int i = -4; i <= 4; i++) {
+            g.moveTo(i * 2.6f, -3.2f + Math.abs(i) * 0.1f);
+            g.lineTo(i * 1.2f, -1.2f);
+        }
+        doomGills = g;
+        Path cl = new Path();
+        cl.addCircle(-4, 0, 3.4f, Path.Direction.CW);
+        cl.addCircle(0.5f, -1.8f, 4.2f, Path.Direction.CW);
+        cl.addCircle(5, 0.2f, 3.2f, Path.Direction.CW);
+        cl.addRect(-4, 0, 5, 3.2f, Path.Direction.CW);
+        doomCloud = cl;
+        doomCapGrad = Grad.linear(0, -17.5f, 0, -3, new int[]{0xffa25ad0, 0xff6a2a98, 0xff34104e}, new float[]{0, 0.45f, 1});
+        doomStemGrad = Grad.linear(-5, 0, 5, 0, 0xffeee4f6, 0xffc4b0d8);
+        doomAura = Grad.radial(0, 0, 1, new int[]{0x887a3aa8, 0x307a3aa8, 0x007a3aa8}, new float[]{0.05f, 0.55f, 1});
+    }
+
+    /** 蘑菇本体（原点在蘑菇柄底部往上 0..-18 的位置），HUD 贴图也用它；sway = 伞盖摇摆角度（度） */
+    static void doomShroom(Pen p, float sway) {
+        doomPaths();
+        Canvas c = p.c;
+        p.rrShader(-4.6f, -5, 9.2f, 12, 4, doomStemGrad, 1);
+        p.rrStroke(-4.6f, -5, 9.2f, 12, 4, INK, 1.5f);
+        // 哭丧脸：八字眉、豆豆眼、往下撇的嘴、一滴眼泪
+        p.line(-3.2f, 0.5f, -1.1f, -0.5f, INK, 1);
+        p.line(3.2f, 0.5f, 1.1f, -0.5f, INK, 1);
+        p.circle(-1.9f, 1.8f, 0.8f, INK);
+        p.circle(1.9f, 1.8f, 0.8f, INK);
+        Path m = p.begin();
+        m.moveTo(-1.6f, 5);
+        m.quadTo(0, 3.6f, 1.6f, 5);
+        p.stroke(m, INK, 1);
+        p.ovalFill(2.9f, 3.2f, 0.6f, 0.9f, 0xcc8ad8ff);
+        c.save();
+        c.rotate(sway, 0, -4);
+        p.fillShader(doomCap, doomCapGrad, 1);
+        p.stroke(doomGills, 0x66e6d0ff, 0.8f);
+        for (float[] sp : DOOM_SPOTS) {
+            p.circle(sp[0], sp[1], sp[2] + 0.9f, 0x44c0ff5a);
+            p.circle(sp[0], sp[1], sp[2], 0xffb0ec4e);
+        }
+        p.stroke(doomCap, INK, 1.6f);
+        p.ovalFill(-6, -14.5f, 3.2f, 1.4f, 0x99ffffff);
+        c.restore();
+    }
+
+    static void doomItem(Pen p, float x, float y, float t) {
+        doomPaths();
+        Canvas c = p.c;
+        // 蘑菇自己有气无力地晃，偶尔打个寒战
+        float shiver = (t * 0.45f + x * 0.01f) % 1 < 0.08f ? (float) Math.sin(t * 70) * 3 : 0;
+        float sway = (float) Math.sin(t * 1.7f + x * 0.03f) * 6 + shiver;
+        c.save();
+        c.translate(x, y - 7);
+        Grad.place(doomAura, 0, -6, 26, 26);
+        p.circleShader(0, -6, 26, doomAura, 0.75f + 0.25f * (float) Math.sin(t * 2.6f));
+        doomShroom(p, sway);
+        // 头顶一小朵乌云，飘着毛毛雨
+        float cy = -27 + (float) Math.sin(t * 2.1f) * 1.2f;
+        c.save();
+        c.translate((float) Math.sin(t * 0.9f) * 2, cy);
+        p.fill(doomCloud, 0xe6625a70);
+        c.restore();
+        for (int i = 0; i < 3; i++) {
+            float u = (t * 1.6f + i * 0.33f) % 1;
+            float rx = (i - 1) * 3.4f + (float) Math.sin(t * 0.9f) * 2;
+            float ry = cy + 4 + u * 9;
+            p.line(rx, ry, rx - 0.6f, ry + 2.2f, Pen.rgba(0x8ab4ff, 1 - u), 1);
+        }
+        c.restore();
+        // 往上飘的孢子
+        for (int i = 0; i < 4; i++) {
+            float u = (t * 0.55f + i * 0.25f) % 1;
+            float sx = x + (float) Math.sin(t * 1.8f + i * 1.9f) * (7 + u * 6) + (i - 1.5f) * 4;
+            float sy = y - 14 - u * 22;
+            p.circle(sx, sy, 1.3f * (1 - u) + 0.4f, Pen.rgba(i % 2 == 0 ? 0xb0ec4e : 0xc89aff, 0.9f * (1 - u)));
         }
     }
 

@@ -83,7 +83,10 @@ final class CometArt {
     private static final int NL = LAYERS.length;
     private final LinearGradient[][] grads = new LinearGradient[2][NL];
     private RadialGradient headGlow, inkHalo, bloodGlow, bloodHalo;
-    private static Path bloodHex;
+    private static Path bloodHex, bloodBlade, bloodHorn;
+    private LinearGradient bladeGrad, hornGrad;
+    // 血翼：每边四片刀刃般的翎，{角度（弧度，0 = 水平朝外，负 = 朝上）, 长度}
+    private static final float[][] WING_BLADES = {{-0.42f, 46}, {0.0f, 58}, {0.42f, 52}, {0.84f, 40}};
 
     // 采样后的轨迹（下标 0 = 头）
     private static final int MAXP = 84;
@@ -138,6 +141,26 @@ final class CometArt {
             hx.lineTo(ca * 24, sa * 24);
         }
         bloodHex = hx;
+        // 一片刀翎（单位长度，指向 +x）：前缘弧线、后缘带一个缺口，像碎裂的血晶
+        Path bl = new Path();
+        bl.moveTo(0, -0.07f);
+        bl.quadTo(0.5f, -0.17f, 1, 0);
+        bl.quadTo(0.62f, 0.04f, 0.42f, 0.13f);
+        bl.lineTo(0.46f, 0.05f);
+        bl.lineTo(0.18f, 0.12f);
+        bl.lineTo(0, 0.08f);
+        bl.close();
+        bloodBlade = bl;
+        bladeGrad = Grad.linear(0, 0, 1, 0, new int[]{0x99400610, 0xf0b0102a, 0xffff4a5e, 0xffffc8d0}, new float[]{0, 0.45f, 0.85f, 1});
+        Path hn = new Path();
+        for (int s = -1; s <= 1; s += 2) {
+            hn.moveTo(s * 5, -7);
+            hn.quadTo(s * 15, -13, s * 13, -27);
+            hn.quadTo(s * 10.5f, -17, s * 1.5f, -10.5f);
+            hn.close();
+        }
+        bloodHorn = hn;
+        hornGrad = Grad.linear(0, -27, 0, -7, new int[]{0xffffd0d6, 0xffe8203c, 0xff5a0a18}, new float[]{0, 0.35f, 1});
         headGlow = Grad.radial(0, 0, 1, new int[]{0xffffffff, 0xccbfe0ff, 0x558fa8ff, 0x008fa8ff}, new float[]{0, 0.18f, 0.5f, 1});
         inkHalo = Grad.radial(0, 0, 1, new int[]{0x6611142a, 0x3311142a, 0x0011142a}, new float[]{0.3f, 0.65f, 1});
     }
@@ -308,6 +331,24 @@ final class CometArt {
         Grad.place(bloodHalo, x, y + 6, 38, 38);
         p.circleShader(x, y + 6, 38, bloodHalo, 1);
         float q = (float) Math.floor(t * 24);
+        // 血翼：两扇刀刃般的血晶翎，慢慢扇动，翎尖白热
+        float flap = (float) Math.sin(t * 8) * 0.22f;
+        for (int s = -1; s <= 1; s += 2) {
+            for (int k = 0; k < WING_BLADES.length; k++) {
+                float a = WING_BLADES[k][0] + flap * (1 - k * 0.2f);
+                float L = WING_BLADES[k][1] * (0.92f + 0.08f * Bolt.hash(k + s, q * 0.25f));
+                c.save();
+                c.translate(x, y + 5);
+                c.scale(s, 1);
+                c.rotate(deg(a));
+                c.translate(6, 0);
+                c.scale(L, L);
+                p.fillShader(bloodBlade, bladeGrad, 0.92f);
+                p.stroke(bloodBlade, 0xccff6a7a, 1.1f / L);
+                c.restore();
+            }
+        }
+
         float flick = 0.85f + 0.15f * Bolt.hash(1.3f, q);
         float R = 28 * flick;
         Grad.place(bloodGlow, x, y, R, R);
@@ -335,6 +376,13 @@ final class CometArt {
             Bolt.blood(p, x + ca * 6, y + sa * 6, x + ca * r1, y + sa * r1, 1.1f, 0.9f, i * 5.3f + q, t);
         }
         Art.sparkle(p, x, y, 11 * flick, 0xe6ffffff);
+        // 两只血角（画在最上面）
+        c.save();
+        c.translate(x, y - 2);
+        c.scale(1.25f, 1.25f);
+        p.fillShader(bloodHorn, hornGrad, 1);
+        p.stroke(bloodHorn, 0xff24040a, 1.1f);
+        c.restore();
         p.ga = ga0;
     }
 

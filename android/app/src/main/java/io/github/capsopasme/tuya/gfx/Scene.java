@@ -75,6 +75,7 @@ public final class Scene {
         Art.cloakItem(p, x, y, t);
         Art.bloodItem(p, x, y, t);
         Art.chestItem(p, x, y, t);
+        Art.doomItem(p, x, y, t);
         Art.debris(p, x, y, 18, 14, 0.3f, Entities.P_MOVING, 0.8f);
         Bolt.blood(p, x - 40, y - 40, x + 40, y + 40, 2, 1, 1.7f, t);
         Art.hole(p, x, y, 28, t);
@@ -167,13 +168,22 @@ public final class Scene {
     }
 
     // ---------- 平台与道具 ----------
+    // 倒霉蘑菇生效时，平台整体染成病恹恹的紫色（最后 3 秒一闪一闪地恢复）
+    private final android.graphics.ColorFilter doomFilter = new android.graphics.LightingColorFilter(0xb894dc, 0x2a0c40);
+    private boolean doomOn;
     void platform(Canvas c, Platform pl, float x, double clockT) {
         Pen p = pen;
         float y = (float) (pl.y + pl.dip);
         float a = pl.dead ? Math.max(0, 1 - (float) pl.fade / 0.22f) : 1;
         if (a <= 0) return;
         p.bmp.setAlpha(Pen.clamp255(a * p.ga));
-        sprites.platform(c, pl.type, x - (float) pl.w / 2, y, p.bmp);
+        if (doomOn) {
+            p.bmp.setColorFilter(doomFilter);
+            sprites.platform(c, pl.type, x - (float) pl.w / 2, y, p.bmp);
+            p.bmp.setColorFilter(null);
+        } else {
+            sprites.platform(c, pl.type, x - (float) pl.w / 2, y, p.bmp);
+        }
         Item it = pl.item;
         if (it != null && !it.used) item(c, it, x + (float) it.ox, y, x, clockT);
     }
@@ -206,6 +216,10 @@ public final class Scene {
         }
         if (it.type == Entities.I_CHEST) {
             Art.chestItem(pen, x, y, t);
+            return;
+        }
+        if (it.type == Entities.I_DOOM) {
+            Art.doomItem(pen, x, y, t);
             return;
         }
         if (!it.fired) {
@@ -580,7 +594,7 @@ public final class Scene {
         x += sw + 12;
 
         // 生命、幸运果实：顶栏放不下就放到第二行
-        float lw = livesW(g), kw = luckW(g);
+        float lw = livesW(g), kw = statusW(g);
         boolean row2 = false;
         float x2 = padL + 4;
         if (lw > 0) {
@@ -602,9 +616,9 @@ public final class Scene {
                 drawLives(c, g, x2, cy2);
                 x2 += lw + 10;
             }
-            if (luck2) drawLuck(c, g, x2, cy2);
+            if (luck2) drawStatus(c, g, x2, cy2);
         }
-        if (kw > 0 && !luck2) drawLuck(c, g, kx, cy);
+        if (kw > 0 && !luck2) drawStatus(c, g, kx, cy);
     }
 
     private float livesW(Game g) {
@@ -631,6 +645,50 @@ public final class Scene {
     }
 
     private static final float LUCK_HUD_K = 0.8f;
+
+    /** 顶栏的“状态”一组：幸运果实 + 倒霉蘑菇，挨着放 */
+    private float statusW(Game g) {
+        float a = luckW(g), b = doomW(g);
+        return a + b + (a > 0 && b > 0 ? 6 : 0);
+    }
+
+    private void drawStatus(Canvas c, Game g, float x, float cy) {
+        float a = luckW(g);
+        if (a > 0) drawLuck(c, g, x, cy);
+        if (doomW(g) > 0) drawDoom(c, g, x + (a > 0 ? a + 6 : 0), cy);
+    }
+
+    private float doomW(Game g) {
+        if (g.doom) return 24;
+        return g.doomT < 0.45 ? 24 : 0;
+    }
+
+    /** 倒霉蘑菇：和幸运果实一样随剩余时间变淡、最后 3 秒越闪越快，时间到了放大一下消失 */
+    private void drawDoom(Canvas c, Game g, float x, float cy) {
+        Pen p = pen;
+        float cx = x + 12, y = cy + 4;
+        float a, k = 1;
+        if (g.doom) {
+            float left = (float) g.doomLeftT, T = (float) C.DOOM_T;
+            if (left > 3) {
+                a = 0.45f + 0.55f * clamp((left - 3) / (T - 3), 0, 1);
+            } else {
+                float L = Math.max(0, left);
+                float ph = 6 * (3 - L) - (2f / 3) * (9 - L * L);
+                float b = 0.5f + 0.5f * (float) Math.cos(ph * TAU);
+                a = 0.06f + 0.6f * b;
+                k = 1 + 0.08f * b;
+            }
+            float pop = (float) g.doomT;
+            if (pop < 0.4f) k *= 1 + 0.55f * (float) Math.sin(pop / 0.4f * Math.PI);
+        } else {
+            float u = (float) g.doomT / 0.45f;
+            a = 0.5f * (1 - u);
+            k = 1 + 0.7f * u;
+        }
+        p.bmp.setAlpha(Pen.clamp255(a));
+        sprites.hudDoom(c, cx, y, 0.8f * k, p.bmp);
+    }
 
     private float luckW(Game g) {
         if (g.luck) return 24;
@@ -678,6 +736,54 @@ public final class Scene {
         p.circle(x, y, 7, 0xffff6a2a);
         p.circle(x, y, 4.6f, 0xffffd04a);
         p.circle(x, y, 2.4f, 0xfffff8e0);
+    }
+
+    // ---------- 血遁连击 ----------
+    private static final char[] COMBO_HEAD = {'雷', '击', ' ', '×'};
+    private final char[] comboBuf = new char[16];
+    private int comboLen, comboShown = -1;
+
+    /** 血遁连击数：屏幕上方一个越来越大、越来越亮的“雷击 ×N”，每加一下弹一下，随画面一起抖 */
+    void combo(Canvas c, Game g, boolean active, float sh) {
+        Pen p = pen;
+        int n = g.combo;
+        if (n != comboShown) {
+            comboShown = n;
+            System.arraycopy(COMBO_HEAD, 0, comboBuf, 0, COMBO_HEAD.length);
+            int len = COMBO_HEAD.length, v0 = n, nd = 0;
+            do {
+                nd++;
+                v0 /= 10;
+            } while (v0 > 0);
+            v0 = n;
+            for (int i = nd - 1; i >= 0; i--) {
+                comboBuf[len + i] = (char) ('0' + v0 % 10);
+                v0 /= 10;
+            }
+            comboLen = len + nd;
+        }
+        float ct = (float) g.comboT;
+        float fade = active ? 1 : clamp(1 - (ct - 0.9f) / 0.7f, 0, 1);
+        if (fade <= 0) return;
+        float pop = 1 + 0.45f * (float) Math.exp(-ct * 13);
+        int col = n < 30 ? 0xffd0142e : n < 80 ? 0xffff3a52 : 0xffff8a9a;
+        float size = 21 + Math.min(11, n / 10f);
+        float x = v.W / 2 + (float) Math.sin(clock * 83) * sh * 0.6f, y = BAR_H + 44 + (float) Math.cos(clock * 71) * sh * 0.5f;
+        float ga0 = p.ga;
+        p.ga = fade;
+        if (n >= 40) {
+            RadialGradient gl = Grad.glow(0xff2a40);
+            float r = 48 + Math.min(40, n * 0.3f);
+            Grad.place(gl, x, y, r, r * 0.5f);
+            p.ovalShader(x, y, r, r * 0.5f, gl, 0.35f + 0.25f * (float) Math.exp(-ct * 8));
+        }
+        c.save();
+        c.translate(x, y);
+        c.rotate(-5);
+        c.scale(pop, pop);
+        p.inkText(comboBuf, 0, comboLen, 0, 0, size, col, 6, Pen.BOLD);
+        c.restore();
+        p.ga = ga0;
     }
 
     private LinearGradient heatL, heatR, heatB, bloodL, bloodR, bloodB;
@@ -755,6 +861,16 @@ public final class Scene {
             }
         }
 
+        doomOn = false;
+        if (g.doom) {
+            float left = (float) g.doomLeftT;
+            if (left > 3) doomOn = true;
+            else {
+                float L = Math.max(0, left);
+                float ph = 6 * (3 - L) - (2f / 3) * (9 - L * L);
+                doomOn = Math.cos(ph * TAU) > -0.2;
+            }
+        }
         for (int i = 0, n = g.platforms.size(); i < n; i++) {
             Platform pl = g.platforms.get(i);
             if (pl.y > top && pl.y < bot) {
@@ -805,6 +921,7 @@ public final class Scene {
         doodler(d, a);
         effects(c, g.fx, true, top, bot);
         c.restore();
+        if (g.combo > 0 && (d.state == Hero.BLOOD || g.comboT < 1.6)) combo(c, g, d.state == Hero.BLOOD, frozen ? 0 : sh);
         if (d.state == Hero.DRAGON) heat(c, (float) d.stateT, (float) (C.DRAGON_T - d.stateT), false);
         else if (d.state == Hero.BLOOD) heat(c, (float) d.stateT, (float) (C.BLOOD_T - d.stateT), true);
         if (!frozen && g.flash > 0.004) p.rectFill(v.x0, v.y0, v.x1 - v.x0, v.y1 - v.y0, Pen.rgba(g.flashCol, clamp((float) g.flash, 0, 1)));

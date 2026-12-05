@@ -22,7 +22,7 @@ public final class Sim {
     static final String[] SND = {"jump", "spring", "tramp", "break", "shoot", "hit", "mdie", "stomp", "pickup", "prop", "jet", "wings",
             "darkwings", "darkflap", "flap", "smash", "fall", "hole", "abduct", "over", "click",
             "life", "revive", "luck", "dragon", "dragonflap", "fireball", "boom", "cloak", "whoosh", "octopus", "octojet",
-            "blood", "zap", "thunder", "chest", "curse"};
+            "blood", "zap", "thunder", "chest", "curse", "doom", "crumble"};
 
     public static void main(String[] args) {
         if (args.length > 0 && args[0].equals("trace")) {
@@ -556,6 +556,7 @@ public final class Sim {
 
         bloodTests(fails, dark, dr);
         chestTests(fails);
+        doomTests(fails);
 
         // 章鱼怪：防御力比 UFO 弱（HP=2 < 3）；射死不触发飞行；侧面撞会死；踩头顶则继承章鱼之力，飞行约 2500 分
         octopusTests(fails);
@@ -639,6 +640,8 @@ public final class Sim {
             for (int i = 0; i < 120 * 20; i++) {
                 gr.monsters.clear();
                 gr.holes.clear();
+                // 只测“路有没有被劈光”：宝箱（0 条命赌命会死）和倒霉蘑菇拿掉
+                for (Platform pp : gr.platforms) if (pp.item != null && (pp.item.type == I_CHEST || pp.item.type == I_DOOM)) pp.item.used = true;
                 gr.update(DT, Bot.axis(gr));
                 gr.nEvents = 0;
                 if (endScore < 0 && gr.dd.state == Hero.NORMAL) endScore = gr.score;
@@ -678,16 +681,25 @@ public final class Sim {
         if (Math.abs(curse / (double) n - C.CHEST_CURSE_P) > 0.07) fails.add("宝箱诅咒概率不对：" + curse + "/" + n);
         if (got[Hero.WINGS] == 0 || got[Hero.DARKWINGS] == 0 || got[Hero.CLOAK] == 0 || got[Hero.DRAGON] == 0 || got[Hero.BLOOD] == 0)
             fails.add("宝箱没有开出全部史诗道具");
-        // 没有生命时开出诅咒：不会死
-        for (int i = 0; i < 40; i++) {
+        // 赌命：没有生命时开出诅咒当场毙命，开出史诗道具照常用上
+        int died = 0, flew = 0;
+        for (int i = 0; i < 60; i++) {
             Game g = bare(2000 + i);
             g.dd.x = 160;
             g.dd.y = 400;
             g.lives = 0;
             g.debugGive(I_CHEST);
-            for (int k = 0; k < 10; k++) g.update(DT, 0);
-            if (g.lives != 0 || g.dd.state == Hero.DEAD || g.phase != Game.PLAY) fails.add("没有生命时开到诅咒不应该死");
+            if (g.chestGood) {
+                flew++;
+                if (!Hero.flying(g.dd.state)) fails.add("0 条命开出史诗道具也应该用上");
+            } else {
+                died++;
+                if (g.dd.state != Hero.DEAD) fails.add("0 条命开到诅咒应该当场毙命");
+                for (int k = 0; k < 400 && g.phase != Game.OVER; k++) g.update(DT, 0);
+                if (g.phase != Game.OVER) fails.add("0 条命开到诅咒后游戏应该结束");
+            }
         }
+        if (died == 0 || flew == 0) fails.add("赌命测试没有覆盖两种结果");
         // 走过去捡到
         Game g = bare(77);
         Platform pl = g.addPlatform(P_NORMAL, 160, 450);
@@ -701,6 +713,40 @@ public final class Sim {
         System.out.printf(Locale.ROOT, "宝箱出现：畅快 %d 个，普通 %d 个；血铠 畅快 %d 普通 %d%n", cn[I_CHEST], nn[I_CHEST], cn[I_BLOOD], nn[I_BLOOD]);
         if (cn[I_CHEST] == 0 || nn[I_CHEST] == 0) fails.add("关卡里没有生成随机宝箱");
         if (cn[I_BLOOD] == 0) fails.add("畅快模式里没有爆出暗红血铠");
+    }
+
+    /** 倒霉蘑菇：12.5 秒（和幸运果实一样）内踩过的平台都会碎，过后恢复；走运时很少刷出来 */
+    static void doomTests(List<String> fails) {
+        if (C.DOOM_T != C.LUCK_T) fails.add("倒霉蘑菇时长应和幸运果实一样");
+        Game g = bare(90);
+        Platform pl = g.addPlatform(P_NORMAL, 160, 450);
+        pl.item = new Item(I_DOOM, 0);
+        g.dd.x = 160;
+        g.dd.y = g.dd.prevY = 445;
+        g.dd.vy = 30;
+        for (int i = 0; i < 6; i++) g.update(DT, 0);
+        if (!g.doom || g.dd.state != Hero.NORMAL) fails.add("碰到倒霉蘑菇没有生效（也不应该变成飞行）");
+        // 落在平台上：弹起来，平台碎掉
+        Platform a = g.addPlatform(P_NORMAL, 160, g.camY + 420);
+        a.vx = 0;
+        g.dd.y = g.dd.prevY = a.y - 10;
+        g.dd.vy = 300;
+        for (int i = 0; i < 10; i++) g.update(DT, 0);
+        if (!(g.dd.vy < 0) || !a.dead) fails.add("倒霉蘑菇生效时踩过的平台应该碎掉，并且照样能弹起来");
+        // 时间到：平台恢复正常
+        for (int i = 0; i < (int) (C.DOOM_T / DT) + 10; i++) hover(g);
+        if (g.doom) fails.add("倒霉蘑菇时间到了应该失效");
+        Platform b = g.addPlatform(P_NORMAL, 160, g.camY + 400);
+        b.vx = 0;
+        g.dd.y = g.dd.prevY = b.y - 10;
+        g.dd.vy = 300;
+        for (int i = 0; i < 10; i++) g.update(DT, 0);
+        if (b.dead) fails.add("倒霉蘑菇失效后平台不应该再碎");
+        // 生成：普通 / 畅快都会出现，幸运果实生效时少很多
+        int[] n0 = itemCounts(false), n1 = itemCounts(true), cn = rangeCounts(true, 2000, 14000);
+        System.out.printf(Locale.ROOT, "倒霉蘑菇：普通 %d，走运 %d，畅快 %d%n", n0[I_DOOM], n1[I_DOOM], cn[I_DOOM]);
+        if (n0[I_DOOM] == 0 || cn[I_DOOM] == 0) fails.add("关卡里没有生成倒霉蘑菇");
+        if (!(n1[I_DOOM] < n0[I_DOOM] * 0.35)) fails.add("幸运果实生效时倒霉蘑菇应该少很多");
     }
 
     static void octopusTests(List<String> fails) {

@@ -47,7 +47,7 @@ final class Sprites {
     }
 
     // HUD 图标与预烘焙文字（等宽数字彻底消除分数跳动引发的生命图标闪烁，同时省掉每帧文字排版）
-    private Sp hudHeart, hudLuck, hudChill, bullet, puffSp, featherW, featherD;
+    private Sp hudHeart, hudLuck, hudDoom, hudChill, bullet, puffSp, featherW, featherD;
     private final Sp[] scoreDig = new Sp[10];
     private final Sp[] livesTxt = new Sp[C.MAX_LIVES + 1];
     float digitAdv, livesTextW, chillW;
@@ -86,6 +86,7 @@ final class Sprites {
         }
         hudHeart = make(-10, -11, 20, 21, () -> Art.lifeIcon(pen, 0, 0, 7.5f));
         hudLuck = make(-15, -20, 30, 34, () -> Art.luckFruit(pen, 9));
+        hudDoom = make(-15, -21, 30, 30, () -> Art.doomShroom(pen, 0));
         bullet = make(-7, -7, 14, 14, () -> pen.circleInk(0, 0, 4.6f, 0xfffffdf0, 1.7f));
         // 等宽分数字体贴图（0..9 取最大字宽统一排版，分数怎么涨宽度都绝不抖动）
         float maxDw = 0;
@@ -293,6 +294,10 @@ final class Sprites {
 
     void hudLuck(Canvas c, float x, float y, float scale, Paint p) {
         blitScaled(c, hudLuck, x, y, scale, p);
+    }
+
+    void hudDoom(Canvas c, float x, float y, float scale, Paint p) {
+        blitScaled(c, hudDoom, x, y, scale, p);
     }
 
     private void blitScaled(Canvas c, Sp s, float x, float y, float k, Paint p) {

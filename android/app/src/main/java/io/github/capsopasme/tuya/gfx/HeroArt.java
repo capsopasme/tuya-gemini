@@ -252,67 +252,79 @@ public final class HeroArt {
         deadStarPath = ds;
     }
 
-    // 章鱼之力触手参数：{根部x, 中段x偏移, 末端x, 末端y偏移, 相位, 线宽, 颜色}
-    private static final float[][] HERO_OCTO_TENT = {
-            {11, 34, 44, 42, 0.0f, 10.2f},
-            {8, 22, 27, 57, 0.9f, 9.2f},
-            {4, 10, 12, 64, 1.8f, 8.2f},
+    // 章鱼之力的六条触手：{根部 x（乘身体宽度）, 根部 y 偏移, 张开角, 长度, 根部半宽, 卷尖方向, 相位, 外侧}
+    private static final float[][] HERO_ARM = {
+            {-11, 6, 1.05f, 50, 6.2f, 1, 0.0f, 1},
+            {11, 6, -1.05f, 50, 6.2f, -1, 0.5f, 1},
+            {-7.5f, 8.5f, 0.58f, 60, 6.6f, 1, 1.3f, 0},
+            {7.5f, 8.5f, -0.58f, 60, 6.6f, -1, 1.8f, 0},
+            {-3, 10, 0.16f, 64, 6.2f, -1, 2.6f, 0},
+            {3, 10, -0.16f, 64, 6.2f, 1, 3.1f, 0},
     };
-    private static final int[] HERO_OCTO_COL = {0xffe83a58, 0xffd1264a, 0xffff5f74};
+    private final float[] armCfg = new float[8];
+    private static final float[][] CAP_SPOTS = {{-7, -9, 1.8f}, {5, -12, 1.5f}, {8.5f, -6, 1.3f}, {-2, -14, 1.1f}};
+    private RadialGradient octoJet;
 
-    /** 章鱼之力（背后）：海蓝珊瑚能量光晕 + 六条有力划水推进的吸盘触手 */
+    /**
+     * 章鱼之力（背后）：海蓝珊瑚光晕 + 向下喷的水流 + 六条渐细的吸盘触手。
+     * 划水节奏和真章鱼一样“快收慢张”：一下猛地收拢往下喷水（触手拉长贴拢），再慢慢张开蓄力；
+     * 行波从根部传到尖端，尖端卷起来。
+     */
     void octopusBack(Hero d, Geom g) {
         Canvas c = p.c;
         float T = (float) C.OCTO_T;
         float left = T - (float) d.stateT;
-        float speed = left < 0.8f ? lerp(7, 15, clamp(left / 0.8f, 0, 1)) : 15;
         float t = (float) d.t;
-        float open = clamp((float) d.stateT / 0.18f, 0, 1);
-        float r = 58 * (0.6f + 0.4f * open);
+        float open = clamp((float) d.stateT / 0.22f, 0, 1);
+        float r = 60 * (0.6f + 0.4f * open);
         if (octoGlow == null)
             octoGlow = Grad.radial(0, 0, 1, new int[]{0x8c5ef2e6, 0x40ff6478, 0x00ff6478}, new float[]{0, 0.52f, 1});
         Grad.place(octoGlow, 0, g.by + 8, r, r);
         p.circleShader(0, g.by + 8, r, octoGlow, 1);
 
-        // 向下喷射的水流柱
-        float jetLen = (48 + 14 * (float) Math.sin(t * speed * 1.3f)) * open;
+        float ph = octoPhase(d);
+        float pk = octoStroke(ph);
+        // 向下喷射的水流：收拢的一瞬间最长最亮
+        float jetLen = (30 + 46 * pk) * open;
+        float jw = (9 + 5 * pk) * open;
+        if (octoJet == null) octoJet = Grad.radial(0, 0, 1, new int[]{0xb3c8fffa, 0x667ef7ee, 0x007ef7ee}, new float[]{0, 0.5f, 1});
         Path jet = p.begin();
-        jet.moveTo(-12 * open, g.by + 12);
-        jet.quadTo(-18 * open, g.by + 12 + jetLen * 0.6f, 0, g.by + 16 + jetLen);
-        jet.quadTo(18 * open, g.by + 12 + jetLen * 0.6f, 12 * open, g.by + 12);
+        float jy = g.by + 14;
+        jet.moveTo(-jw, jy);
+        jet.quadTo(-jw * 1.5f, jy + jetLen * 0.55f, 0, jy + jetLen);
+        jet.quadTo(jw * 1.5f, jy + jetLen * 0.55f, jw, jy);
         jet.close();
-        p.fill(jet, 0x557ef7ee);
+        Grad.place(octoJet, 0, jy, jw * 2.2f, jetLen);
+        p.fillShader(jet, octoJet, 0.55f + 0.45f * pk);
 
-        // 三对对称触手：像章鱼喷水推进那样节奏性地外张再向内合拢
-        float ph = t * speed;
-        float lenK = 0.35f + 0.65f * open;
-        for (int i = 0; i < HERO_OCTO_TENT.length; i++) {
-            float[] tc = HERO_OCTO_TENT[i];
-            float sw = (float) Math.sin(ph - tc[4]);
-            float cw = (float) Math.cos(ph - tc[4]);
-            for (int s = -1; s <= 1; s += 2) {
-                float rx = s * tc[0] * g.sxB;
-                float ry = g.by + 8 * g.syB;
-                float cx = s * (tc[1] + sw * 13) * lenK;
-                float cy = ry + (tc[3] * 0.52f - cw * 5) * lenK;
-                float tx = s * (tc[2] + sw * 15) * lenK;
-                float ty = ry + (tc[3] + cw * 7) * lenK;
-                Path tp = p.begin();
-                tp.moveTo(rx, ry);
-                tp.quadTo(cx, cy, tx, ty);
-                float lw = tc[5] * (0.65f + 0.35f * open);
-                p.stroke(tp, INK, lw);
-                p.stroke(tp, HERO_OCTO_COL[i], lw * 0.58f);
-                // 内侧发光吸盘
-                for (int k = 1; k <= 3; k++) {
-                    float u = k * 0.27f;
-                    float iu = 1 - u;
-                    float sx = iu * iu * rx + 2 * iu * u * cx + u * u * tx;
-                    float sy = iu * iu * ry + 2 * iu * u * cy + u * u * ty;
-                    p.circle(sx, sy, (2.3f - k * 0.3f) * open, k == 2 ? 0xff9efcf2 : 0xffffd2ca);
-                }
-            }
+        float lenK = 0.3f + 0.7f * open;
+        float slow = left < 0.8f ? clamp(left / 0.8f, 0, 1) : 1;
+        c.save();
+        c.translate(0, g.by + 8 * g.syB);
+        c.scale(lenK, lenK);
+        for (int i = 0; i < HERO_ARM.length; i++) {
+            float[] src = HERO_ARM[i], a = armCfg;
+            System.arraycopy(src, 0, a, 0, 8);
+            a[0] = src[0] * g.sxB / lenK;
+            a[1] = src[1] - 8;
+            a[2] = src[2] * (0.75f + 0.25f * slow);
+            Art.octoArm(p, a, t, ph, pk, false);
         }
+        c.restore();
+    }
+
+    /** 划水相位（弧度）：快结束时慢下来 */
+    static float octoPhase(Hero d) {
+        return (float) (d.t * 13);
+    }
+
+    /** “快收慢张”：0 = 完全张开，1 = 猛地收拢喷水 */
+    static float octoStroke(float ph) {
+        float u = (float) ((ph / TAU) % 1);
+        if (u < 0) u += 1;
+        // 前 28% 时间快速收拢，剩下的时间慢慢张开
+        float k = u < 0.28f ? u / 0.28f : 1 - (u - 0.28f) / 0.72f;
+        return k * k * (3 - 2 * k);
     }
 
     /** 章鱼之力（前景）：扣在头顶手臂上的章鱼灵冠 + 绕身漂浮的海蓝水泡 */
@@ -322,7 +334,8 @@ public final class HeroArt {
         float t = (float) d.t;
         float open = clamp((float) d.stateT / 0.2f, 0, 1);
         float hx = g.top[0], hy = g.top[1] - 2;
-        float flap = (float) Math.sin(t * 14) * 0.32f;
+        float pk = octoStroke(octoPhase(d));
+        float flap = (pk - 0.5f) * 0.6f; // 耳鳍跟着划水节奏扇
         float k = Math.max(0.05f, open);
         c.save();
         c.translate(hx, hy);
@@ -338,13 +351,30 @@ public final class HeroArt {
         // 章鱼冠帽（静态路径复用）
         if (octoCrownGrad == null)
             octoCrownGrad = Grad.conical(-4, -10, 2, 0, -6, 18, new int[]{0xffff987c, 0xffe83a58, 0xff9b1942}, new float[]{0, 0.55f, 1});
+        // 冠帽随喷水一缩一胀
+        c.save();
+        float sq = 1 + 0.08f * (pk - 0.5f);
+        c.scale(1 / sq, sq, 0, 1);
         p.fillShader(octoCapPath, octoCrownGrad, 1);
+        for (int i = 0; i < 4; i++) p.ovalFill(CAP_SPOTS[i][0], CAP_SPOTS[i][1], CAP_SPOTS[i][2], CAP_SPOTS[i][2] * 0.8f, 0x40801030);
         p.stroke(octoCapPath, INK, 1.9f);
-        // 帽檐海蓝光点与高光
-        p.circle(0, -6, 2.4f, 0xff7ef7ee);
-        p.circle(-5.5f, -3.5f, 1.5f, 0xcc9efcf2);
-        p.circle(5.5f, -3.5f, 1.5f, 0xcc9efcf2);
-        p.ovalFill(-4.5f, -11.5f, 3.2f, 1.6f, 0xb3ffffff);
+        // 帽檐一圈会呼吸的海蓝宝石 + 高光
+        float gl = 0.6f + 0.4f * (float) Math.sin(t * 6);
+        p.circle(0, -6.5f, 3.2f + gl, Pen.rgba(0x7ef7ee, 0.35f * gl));
+        p.circleInk(0, -6.5f, 2.4f, 0xff7ef7ee, 1.1f);
+        p.circle(-0.7f, -7.2f, 0.8f, 0xffffffff);
+        p.circle(-6, -3, 1.5f, 0xe69efcf2);
+        p.circle(6, -3, 1.5f, 0xe69efcf2);
+        p.ovalFill(-4.5f, -11.8f, 3.4f, 1.6f, 0xc0ffffff);
+        c.restore();
+        // 头顶悬着的海蓝灵环（和章鱼怪头上的一样）
+        float ry = -22 + (float) Math.sin(t * 3) * 1.4f;
+        p.ovalStroke(0, ry, 11, 3.2f, Pen.rgba(0x7ef7ee, 0.85f), 1.8f);
+        p.ovalStroke(0, ry, 11, 3.2f, 0x99ffffff, 0.7f);
+        for (int i = 0; i < 3; i++) {
+            float a = t * 3 + i * TAU / 3;
+            if (Math.sin(a) > -0.2) Art.sparkle(p, (float) Math.cos(a) * 11, ry + (float) Math.sin(a) * 3.2f, 2 + 0.8f * (float) Math.sin(t * 7 + i), 0xe6ffffff);
+        }
         c.restore();
 
         // 绕身旋转的三颗海蓝水泡

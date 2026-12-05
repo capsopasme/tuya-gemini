@@ -233,6 +233,22 @@ public final class Pen {
         c.drawText(s, x, y + dy, text);
     }
 
+    /** char 数组版的墨边字（居中），连击数这类每帧都可能变的字不用新建字符串 */
+    public void inkText(char[] s, int off, int len, float x, float y, float size, int argb, float lw, Typeface tf) {
+        textStroke.setTypeface(tf);
+        textStroke.setTextSize(size);
+        textStroke.setTextAlign(Paint.Align.CENTER);
+        textStroke.setStrokeWidth(lw);
+        textStroke.setColor(mul(INK, 1));
+        float dy = middle(textStroke);
+        c.drawText(s, off, len, x, y + dy, textStroke);
+        text.setTypeface(tf);
+        text.setTextSize(size);
+        text.setTextAlign(Paint.Align.CENTER);
+        text.setColor(mul(argb, 1));
+        c.drawText(s, off, len, x, y + dy, text);
+    }
+
     public float measure(String s, float size, Typeface tf) {
         text.setTypeface(tf);
         text.setTextSize(size);

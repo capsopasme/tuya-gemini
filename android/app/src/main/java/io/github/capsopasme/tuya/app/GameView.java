@@ -625,6 +625,13 @@ final class GameView extends View implements Choreographer.FrameCallback {
                 steps(good ? 0.3 : 0.25);
                 break;
             }
+            case "doom":
+                // 吃到倒霉蘑菇：平台变紫，踩过的碎掉；顶栏挂着蘑菇
+                fastForward(4);
+                game.debugGive(Entities.I_LUCK);
+                game.debugGive(Entities.I_DOOM);
+                fastForward(1.2);
+                break;
             case "octopus":
                 fastForward(4);
                 game.debugGiveOctopus();
@@ -662,9 +669,9 @@ final class GameView extends View implements Choreographer.FrameCallback {
                 // 三种新道具摆在眼前的平台上
                 fastForward(3);
                 double cy = game.camY;
-                int[] types = {Entities.I_LIFE, Entities.I_LUCK, Entities.I_DRAGON, Entities.I_CLOAK, Entities.I_BLOOD, Entities.I_CHEST};
-                double[] xs = {45, 120, 195, 270, 85, 235};
-                for (int i = 0; i < 6; i++) {
+                int[] types = {Entities.I_LIFE, Entities.I_LUCK, Entities.I_DRAGON, Entities.I_CLOAK, Entities.I_BLOOD, Entities.I_CHEST, Entities.I_DOOM};
+                double[] xs = {45, 120, 195, 270, 60, 160, 260};
+                for (int i = 0; i < types.length; i++) {
                     Entities.Platform p = game.addPlatform(Entities.P_NORMAL, xs[i], cy + (i < 4 ? 150 + (i % 2 == 1 ? 60 : 0) : 290));
                     p.vx = 0;
                     p.item = new Entities.Item(types[i], 0);

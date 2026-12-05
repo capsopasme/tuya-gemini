@@ -60,6 +60,8 @@ public final class C {
     public static final double BLOOD_SAFE_T = 0.8; // 最后这么多秒不再劈平台（落回来时脚下还有路）
     // 随机宝箱：打开后随机得到一件史诗级道具，或者生命 -1
     public static final double CHEST_CURSE_P = 0.3;
+    // 倒霉蘑菇：吃到后 DOOM_T 秒内，踩过的平台都会碎掉（一次性），时长和幸运果实一样
+    public static final double DOOM_T = 12.5; // 和 LUCK_T 一样
     public static final double REVIVE_V = 1500; // 生命果实复活：从屏幕底下被弹回来的速度
     public static final double REVIVE_SHIELD_T = 2.6;
     public static final int MAX_LIVES = 9;
@@ -88,6 +90,7 @@ public final class C {
     public static final double[] CHILL_CLOAK = {3000, 0.007};
     public static final double[] CHILL_BLOOD = {3500, 0.006};
     public static final double[] CHILL_CHEST = {1000, 0.007};
+    public static final double[] CHILL_DOOM = {1200, 0.0028};
     public static final double[] CHILL_LIFE = {1200, 0.002};
     public static final double[] CHILL_LUCK = {400, 0.008};
     public static final double[] CHILL_DARK = {2500, 0.008};

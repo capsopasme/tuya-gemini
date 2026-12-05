@@ -9,6 +9,6 @@ public final class Snd {
             FALL = 16, HOLE = 17, ABDUCT = 18, OVER = 19, CLICK = 20,
             LIFE = 21, REVIVE = 22, LUCK = 23, DRAGON = 24, DRAGONFLAP = 25, FIREBALL = 26, BOOM = 27,
             CLOAK = 28, WHOOSH = 29, OCTOPUS = 30, OCTOJET = 31,
-            BLOOD = 32, ZAP = 33, THUNDER = 34, CHEST = 35, CURSE = 36;
-    public static final int COUNT = 37;
+            BLOOD = 32, ZAP = 33, THUNDER = 34, CHEST = 35, CURSE = 36, DOOM = 37, CRUMBLE = 38;
+    public static final int COUNT = 39;
 }
