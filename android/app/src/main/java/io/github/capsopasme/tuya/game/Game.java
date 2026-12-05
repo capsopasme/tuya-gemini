@@ -64,7 +64,8 @@ public final class Game {
     /** 上一个物理步实际用的 dt（已乘时间流速）：画面上跟着游戏时间走的东西（彗星插值、镜头速度）用它 */
     public double lastDt = 1.0 / 120;
     /** 屏幕上还活着的墨粉特效个数（限流用） */
-    int dustN;
+    int dustN, ashN;
+    double boltT, ashT;
     /** 顿帧：剩余秒数（期间物理冻结，画面照常画、照常抖） */
     public double hitStop;
     /** 血遁连击：这一次血遁劈碎了多少东西；comboT = 上一次加连击后的秒数（HUD 动画用） */
@@ -154,7 +155,8 @@ public final class Game {
         timeScale = 1;
         slowAfter = 0;
         bloodOut = false;
-        dustN = 0;
+        dustN = ashN = 0;
+        boltT = ashT = 0;
         combo = 0;
         comboT = 99;
         double baseY = H - 56;
@@ -584,7 +586,11 @@ public final class Game {
         int st = d.state;
         boolean fly = flying(st);
         double axis = clamp(axisIn, -1, 1);
-        if (st == BLOOD && d.stateT < C.BLOOD_BURST) axis = 0; // 披甲聚气时站定不动（方向键不管用），粉末和墨正好聚在身上
+        if (st == BLOOD && d.stateT < C.BLOOD_BURST) {
+            // 入魔：披甲聚气时整个人定在半空（方向键不管用，原来的冲劲迅速卸掉），暗红能量正好聚在身上、不会和人分开
+            axis = 0;
+            d.vx *= Math.exp(-22 * dt);
+        }
         d.axis = axis;
         posture(dt, st, fly);
 
@@ -632,7 +638,8 @@ public final class Game {
             double left = T - d.stateT;
             double tv = -(left > ramp ? V : lerp(250, V, Math.max(0, left) / ramp));
             if (dragon && d.stateT < C.DRAGON_HOVER) tv = -160;
-            if (blood && d.stateT < C.BLOOD_HOVER) tv = -160;
+            if (blood && d.stateT < C.BLOOD_BURST) tv = -14; // 定住（只留一丝悬浮）
+            else if (blood && d.stateT < C.BLOOD_HOVER) tv = -160;
             double acc = dragon ? 5600 : blood ? 6000 : cloak ? 5200 : dark ? 4600 : wings ? 3600 : octo ? 3400 : 2600;
             d.vy += clamp(tv - d.vy, -acc * dt, acc * dt);
             d.y += d.vy * dt;
@@ -653,6 +660,7 @@ public final class Game {
                     sfx(Snd.BLOOD_OUT);
                 }
                 if (bloodOut && left > 0) bloodOutStep(dt, left);
+                if (d.stateT >= boltT && left > C.BLOOD_OUT_T + 0.7) inkStrike();
                 if (novaT > 0) {
                     // 墨爆的那一刻：屏幕里的怪物和脚下的平台一起化作墨粉
                     novaT -= dt;
@@ -1441,6 +1449,8 @@ public final class Game {
         if (d.state == BLOOD) {
             // 血遁身后：暗红墨晕化开，暗红粉末一路甩出去；头边上偶尔噼啪一下小电弧
             trailT = 0.026;
+            if (d.stateT < C.BLOOD_BURST) return; // 聚气阶段身体还在，不拖尾
+            ashFall();
             double cy = d.y - CENTER;
             if (rnd() < 0.6)
                 ink(d.x + (rnd() - 0.5) * 16, cy + 20 + rnd() * 34, -d.vx * 0.25 + (rnd() - 0.5) * 80, 50 + rnd() * 90,
@@ -2084,15 +2094,28 @@ public final class Game {
     void bloodStartFx(double x, double y) {
         double D = C.BLOOD_BURST;
         novaT = D;
-        for (int i = 0; i < 22; i++) {
-            double a = ((double) i / 22) * TAU + rnd() * 0.2;
-            double r = 130 + rnd() * 60;
-            part(i % 3 == 0 ? Fx.S_SHARD : Fx.S_DOT, x + Math.cos(a) * r, y + Math.sin(a) * r, (-Math.cos(a) * r) / D,
-                    (-Math.sin(a) * r) / D, 0, 0, 3 + rnd() * 2.5, 10, BLOOD_SHARD[i % 3], D);
+        // 入魔：铠片和暗红粉末从四面八方被吸进身体——先后不一地钻进去（人是定住的，正好落在身上），不是整齐地同时撞到一点
+        for (int i = 0; i < 26; i++) {
+            double a = ((double) i / 26) * TAU + rnd() * 0.3;
+            double r = 80 + rnd() * 90;
+            double life = D * (0.4 + 0.5 * rnd());
+            Fx f = newFx(Fx.PART);
+            f.shape = i % 3 == 0 ? Fx.S_SHARD : Fx.S_DOT;
+            f.x = x + Math.cos(a) * r;
+            f.y = y + Math.sin(a) * r;
+            f.vx = (-Math.cos(a) * r) / life;
+            f.vy = (-Math.sin(a) * r) / life;
+            f.r = 2.4 + rnd() * 2.6;
+            f.rot = rnd() * TAU;
+            f.vr = 10;
+            f.col = BLOOD_SHARD[i % 3];
+            f.delay = rnd() * (D - life);
+            f.life = life;
+            addFx(f);
         }
         // 暗红粉末被吸进来（反向的墨粉）
-        dust(x, y, 150, 150, 34, true, 2.6, 0, 0, D, x, y, 0, 0, true);
-        dust(x, y, 90, 90, 28, true, 1.6, 0, 0, D, x, y, 0, 0, true);
+        dust(x, y, 150, 150, 14, true, 2.6, 0, 0, D, x, y, 0, 0, true);
+        dust(x, y, 90, 90, 8, true, 1.6, 0, 0, D, x, y, 0, 0, true);
         ink(x, y, 0, 0, 40, 0x16020a, 0.9, D + 0.3, 0);
         glow(x, y, 80, 0x3a0610, D + 0.05, 0);
         spiral(x, y, 6, 150, 4, rnd() * TAU, -7, 0x5a0a18, D + 0.1, 0);
@@ -2184,6 +2207,118 @@ public final class Game {
         flash = Math.max(flash, 0.4);
         flashCol = 0x8a1424;
         bloodNova(x, y, false, true);
+    }
+
+
+    // ---------- 血遁飞行：灰烬坠落 + 水墨雷电 ----------
+    private static final int[] ASH_COLS = {0x1c1c20, 0x2c2c32, 0x3e3e45, 0x55565d, 0x3a1c22};
+
+    /**
+     * 飞行途中零星的灰烬：大部分从屏幕上方各处冒出来、左右飘着慢慢往下落（跟着镜头走一个比例：近的落得快、远的落得慢，有景深），
+     * 另有一小半从光遁头身边甩出来，还带着火星——先烧红、再冷成灰。同屏最多 ASH_MAX 片。
+     */
+    static final int ASH_MAX = 34;
+
+    void ashFall() {
+        Hero d = dd;
+        ashT -= 0.026;
+        if (ashT > 0 || ashN >= ASH_MAX || fx.size() > 300) return;
+        ashT = 0.05 + rnd() * 0.08;
+        boolean near = rnd() < 0.4;
+        Fx f = newFx(Fx.ASH);
+        double cy = d.y - CENTER;
+        if (near) {
+            f.x = d.x + (rnd() - 0.5) * 46;
+            f.y = cy + 6 + rnd() * 44;
+            f.vx = (rnd() - 0.5) * 220;
+            f.vy = 30 + rnd() * 90;
+            f.g = 0.93 + rnd() * 0.06;
+            f.n = 1;
+            f.r = 2.6 + rnd() * 3.2;
+        } else {
+            f.x = rnd() * W;
+            f.y = camY - 10 + rnd() * H * 0.62;
+            f.vx = (rnd() - 0.5) * 40;
+            f.vy = 8 + rnd() * 34;
+            f.g = 0.935 + rnd() * 0.06;
+            f.n = rnd() < 0.16 ? 1 : 0;
+            f.r = 2.8 + rnd() * 4.2;
+        }
+        f.size = 10 + rnd() * 24;
+        f.w = 1.6 + rnd() * 2.6;
+        f.ph = rnd() * TAU;
+        f.rot = rnd() * TAU;
+        f.vr = (rnd() - 0.5) * 7;
+        f.col = ASH_COLS[(int) (rnd() * ASH_COLS.length)];
+        f.life = 1.8 + rnd() * 1.6;
+        addFx(f);
+    }
+
+    /**
+     * 水墨雷电：一道墨色的天雷从屏幕上沿劈下来，落点在前方的怪物 / 黑洞上（没有就落在头前方随便一处）——
+     * 先“啪”地闪白一下（像宣纸被照亮），墨色的闪电剪影带着飞白、分叉和泼溅的墨点压在上面，落点炸开一朵墨花；
+     * 落点附近的怪物和黑洞被一起劈成墨粉。闪电钉在屏幕上（不会被飞行的速度甩到身后）。
+     */
+    void inkStrike() {
+        Hero d = dd;
+        boltT = d.stateT + 1.5 + rnd() * 1.3;
+        double hx = d.x, hy = d.y - CENTER;
+        double top = camY - 50;
+        // 落点：在屏幕中上部（让雷劈得够长），头前方最近的怪物；没有怪物就在头上方随便挑一处
+        double bandTop = camY + H * 0.28, bandBot = camY + H * 0.6;
+        double tx = 0, ty = 0, best = 1e18;
+        boolean found = false;
+        for (int i = 0; i < monsters.size(); i++) {
+            Monster m = monsters.get(i);
+            if (m.dead || m.gone || m.y < bandTop || m.y > bandBot) continue;
+            double score = Math.abs(wrapDx(m.x, hx)) * 0.5 + Math.abs(m.y - (bandTop + bandBot) / 2);
+            if (score < best) {
+                best = score;
+                tx = m.x;
+                ty = m.y;
+                found = true;
+            }
+        }
+        if (!found) {
+            double side = rnd() < 0.5 ? -1 : 1;
+            tx = clamp(hx + side * (60 + rnd() * 160), 40, W - 40);
+            ty = bandTop + rnd() * (bandBot - bandTop);
+        }
+        double x0 = clamp(tx + (rnd() - 0.5) * 220, 10, W - 10);
+        Fx f = newFx(Fx.INKBOLT);
+        f.x = x0;
+        f.y = top;
+        f.a0 = tx;
+        f.a1 = ty;
+        f.w = 7 + rnd() * 2.5;
+        f.ph = rnd() * 997;
+        f.g = 1;
+        f.life = 0.78;
+        addFx(f);
+        // 落点附近的怪物 / 黑洞一起被劈成墨粉
+        int n = 0;
+        for (int i = 0; i < monsters.size(); i++) {
+            Monster m = monsters.get(i);
+            if (m.dead || m.gone || m.melt >= 0) continue;
+            if (Math.abs(wrapDx(m.x, tx)) < 150 && Math.abs(m.y - ty) < 150) {
+                m.melt = 0.07 + rnd() * 0.05;
+                m.flash = m.melt;
+                m.zap = false;
+                n++;
+            }
+        }
+        for (int i = 0; i < holes.size(); i++) {
+            Hole h = holes.get(i);
+            if (h.melt >= 0) continue;
+            if (Math.abs(wrapDx(h.x, tx)) < 150 && Math.abs(h.y - ty) < 150) {
+                h.melt = 0.07 + rnd() * 0.05;
+                h.zap = false;
+                n++;
+            }
+        }
+        shake = Math.max(shake, 13);
+        if (n > 0) bigHit();
+        sfx(Snd.BLOOD_BOLT);
     }
 
     // ---------- 倒霉蘑菇 ----------
@@ -2497,6 +2632,9 @@ public final class Game {
             novaT = 0;
             bloodOut = false;
             slowAfter = 0;
+            d.vy = clamp(d.vy * 0.4, -240, 60); // 入魔：冲劲卸掉大半，人几乎定在原地
+            boltT = C.BLOOD_BURST + 0.9 + rnd() * 0.6; // 第一道水墨雷电的时间（飞行时间）
+            ashT = 0;
         }
         zapCd = 0;
         d.glide = d.glideK = d.fallK = 0;
@@ -2976,7 +3114,8 @@ public final class Game {
         }
 
         // 特效：原地压缩（保持顺序），过期的放回对象池
-        int w = 0, nd = 0;
+        int w = 0, nd = 0, na = 0;
+        double camD = camY - pCam; // 这一步镜头往上走了多少（负数）：灰烬、雷电“挂在屏幕上”要跟着走
         for (int i = 0, n = fx.size(); i < n; i++) {
             Fx f = fx.get(i);
             boolean alive = true;
@@ -3029,6 +3168,18 @@ public final class Game {
                         f.x += f.vx * dt;
                         f.y += f.vy * dt;
                         break;
+                    case Fx.ASH:
+                        // 灰烬：先被甩开的速度很快卸掉，然后左右飘着慢慢往下落；镜头冲得再快，远处的灰也只是缓缓地落
+                        f.ph += f.w * dt;
+                        f.vx *= Math.exp(-1.6 * dt);
+                        f.x += (f.vx + Math.sin(f.ph) * f.size) * dt;
+                        f.y += f.vy * dt + camD * f.g;
+                        f.rot += f.vr * dt;
+                        break;
+                    case Fx.INKBOLT:
+                        f.y += camD * f.g;
+                        f.a1 += camD * f.g;
+                        break;
                     case Fx.FIRE:
                     case Fx.STREAK:
                         f.vy *= Math.exp(-1.2 * dt);
@@ -3042,11 +3193,13 @@ public final class Game {
             }
             if (alive) {
                 if (f.k == Fx.DUST) nd++;
+                else if (f.k == Fx.ASH) na++;
                 fx.set(w++, f);
             } else fxPool.add(f);
         }
         for (int i = fx.size() - 1; i >= w; i--) fx.remove(i);
         dustN = nd;
+        ashN = na;
 
         for (int i = sparks.size() - 1; i >= 0; i--) {
             Spark s = sparks.get(i);

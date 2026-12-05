@@ -583,6 +583,121 @@ public final class HeroArt {
         }
     }
 
+
+    // ---------- 入魔（披血铠聚气的 1 个真实秒）----------
+    // 小海星定在半空：心口先聚起一团暗红 → 暗红的“血管”顺着五条手臂一路爬到指尖，身体从心口往外一圈圈染成黑红 →
+    // 双眼烧成血红的竖瞳 → 头顶顶出两只角 → 全身抖到极限，墨爆变身。所有进度都由 pu（0..1）决定，无状态。
+    private RadialGradient possTint, possHalo, possEye;
+    private final Path possClip = new Path(), possPath = new Path();
+
+    /** 身体后面：一圈暗红的魔气光晕，越来越大、越来越亮，边缘跟着心跳一鼓一鼓 */
+    void possessBack(Hero d, Geom g, float pu) {
+        if (possHalo == null) possHalo = Grad.radial(0, 0, 1, new int[]{0xcc8a1428, 0x77601020, 0x22400a18, 0x00400a18}, new float[]{0.25f, 0.55f, 0.82f, 1});
+        float beat = Math.max(0, (float) Math.sin(pu * 3 * TAU));
+        float r = (26 + 40 * pu + 9 * beat * beat) * (0.9f + 0.1f * Bolt.hash((float) Math.floor(d.t * 40), 3.3f));
+        float ga0 = p.ga;
+        p.ga = ga0 * Math.min(1, 0.25f + pu * 1.2f);
+        Grad.place(possHalo, 0, g.by, r, r);
+        p.circleShader(0, g.by, r, possHalo, 1);
+        p.ga = ga0;
+    }
+
+    /** 一条“血管”：(x0, y0) → (x1, y1) 的歪歪扭扭的折线，只画到 prog（0..1）；形状只由 seed 决定 */
+    private void vein(Path out, float x0, float y0, float x1, float y1, float seed, float prog) {
+        int n = 8;
+        float dx = x1 - x0, dy = y1 - y0, len = (float) Math.sqrt(dx * dx + dy * dy);
+        if (len < 1) return;
+        float nx = -dy / len, ny = dx / len;
+        out.moveTo(x0, y0);
+        for (int i = 1; i <= n; i++) {
+            float t = (float) i / n;
+            float tt = Math.min(t, prog);
+            float off = (Bolt.hash(seed + i, 5.5f) - 0.5f) * 8 * (float) Math.sin(Math.min(1, tt) * Math.PI) * (0.4f + 0.6f * tt);
+            out.lineTo(x0 + dx * tt + nx * off, y0 + dy * tt + ny * off);
+            if (t >= prog) break;
+        }
+    }
+
+    void possessFront(Hero d, Geom g, float pu) {
+        Canvas c = p.c;
+        float by = g.by, sxB = g.sxB, syB = g.syB;
+        float tm = (float) d.t;
+        float flick = 0.7f + 0.3f * Bolt.hash((float) Math.floor(tm * 30), 9.1f);
+        if (possTint == null) possTint = Grad.radial(0, 0, 1, new int[]{0xf0240408, 0xe83a0814, 0xb0560c1c, 0x00560c1c}, new float[]{0, 0.55f, 0.82f, 1});
+        // 1) 心口一团墨：先出现的第一个信号
+        float heart = clamp(pu / 0.25f, 0, 1);
+        // 2) 染色：从心口往外一圈圈漫开，指尖最后被吞掉
+        float spread = clamp((pu - 0.08f) / 0.8f, 0, 1);
+        float R = 5 + 46 * (1 - (1 - spread) * (1 - spread));
+        starPath(possClip, g, 0.8f, 7);
+        c.save();
+        c.clipPath(possClip);
+        Grad.place(possTint, 0, by, R, R);
+        p.circleShader(0, by, R * 1.05f, possTint, Math.min(1, 0.35f + 0.75f * spread));
+        // 3) 血管：从心口顺着手臂爬到指尖，亮红的芯一明一暗
+        for (int i = 0; i < 5; i++) {
+            float tx = i == 0 ? g.top[0] : i < 3 ? g.sides[i - 1][0] : g.legs[i - 3][0];
+            float ty = i == 0 ? g.top[1] : i < 3 ? g.sides[i - 1][1] : g.legs[i - 3][1];
+            float prog = clamp((pu - 0.12f - 0.04f * i) / 0.55f, 0, 1);
+            if (prog <= 0) continue;
+            possPath.rewind();
+            vein(possPath, 0, by, tx * 0.96f, by + (ty - by) * 0.96f, i * 3.7f + 1, prog);
+            p.stroke(possPath, Pen.rgba(0xc02a44, 0.4f), 5.2f);
+            p.stroke(possPath, Pen.rgba(0x16020a, 1), 2.8f);
+            p.stroke(possPath, Pen.rgba(0xff6a80, (0.55f + 0.45f * flick)), 1.1f);
+        }
+        // 几根细小的分叉血管，在躯干里乱爬
+        for (int i = 0; i < 4; i++) {
+            float prog = clamp((pu - 0.2f - 0.06f * i) / 0.5f, 0, 1);
+            if (prog <= 0) continue;
+            float a = Bolt.hash(i * 2.3f, 4.4f) * TAU, rr = 9 + 5 * Bolt.hash(i * 1.9f, 6.6f);
+            possPath.rewind();
+            vein(possPath, 0, by, (float) Math.cos(a) * rr, by + (float) Math.sin(a) * rr, i * 5.1f + 40, prog);
+            p.stroke(possPath, Pen.rgba(0x16020a, 1), 1.8f);
+            p.stroke(possPath, Pen.rgba(0xff6a80, (0.4f + 0.4f * flick)), 0.8f);
+        }
+        c.restore();
+        // 心口：亮起来的一点红光
+        if (heart > 0) {
+            if (possEye == null) possEye = Grad.radial(0, 0, 1, new int[]{0xfffff0f2, 0xffff6a80, 0xccc02a44, 0x00c02a44}, new float[]{0, 0.22f, 0.6f, 1});
+            float hr = (5 + 7 * heart + 3 * (float) Math.sin(pu * 3 * TAU) * (float) Math.sin(pu * 3 * TAU)) * (0.8f + 0.2f * flick);
+            Grad.place(possEye, 0, by + 1, hr, hr);
+            p.circleShader(0, by + 1, hr, possEye, Math.min(1, heart) * 0.9f);
+        }
+        // 4) 双眼：先是瞳孔缩成针尖，然后整只眼睛烧成血红，竖瞳
+        float eyeK = clamp((pu - 0.38f) / 0.22f, 0, 1);
+        if (eyeK > 0) {
+            float f = 3.4f * g.look;
+            float re = clamp(5.8f + (sxB - 1) * 1.2f, 5, 7);
+            for (int i = 0; i < 2; i++) {
+                float ex = (i == 0 ? -7 + f : 7 + f) * sxB, ey = by - 5 * syB;
+                float er = re * (1.05f + 0.35f * eyeK);
+                Grad.place(possEye, ex, ey, er * 2.4f, er * 2.4f);
+                p.circleShader(ex, ey, er * 2.4f, possEye, (0.5f + 0.5f * flick) * eyeK);
+                p.circleInk(ex, ey, re * 1.1f, Pen.rgba(0xe0203a, 1), 1.6f);
+                p.circle(ex, ey, re * 0.7f * eyeK, Pen.rgba(0xff9aa6, 1));
+                // 竖瞳
+                p.ovalFill(ex, ey, Math.max(0.5f, 1.15f * (1 - 0.4f * eyeK)), re * 0.82f, Pen.rgba(0x16020a, 1));
+            }
+        }
+        // 5) 角：从头顶两侧顶出来
+        float hornK = clamp((pu - 0.62f) / 0.28f, 0, 1);
+        if (hornK > 0) {
+            for (int i = 0; i < 2; i++) {
+                float s = i == 0 ? -1 : 1;
+                float bx = g.top[0] + s * 4.2f, bY = g.top[1] + 3.5f;
+                float hl = 17 * hornK, hh = 19 * hornK;
+                Path h = p.begin();
+                h.moveTo(bx - s * 3.2f, bY);
+                h.quadTo(bx + s * 1.5f, bY - hh * 0.55f, bx + s * hl * 0.55f, bY - hh);
+                h.quadTo(bx + s * 3.4f, bY - hh * 0.45f, bx + s * 3.4f, bY + 1);
+                h.close();
+                p.fillInk(h, Pen.rgba(0x9a1428, 1), 1.5f);
+                p.stroke(h, Pen.rgba(0xff8a9a, 0.6f * flick), 0.9f);
+            }
+        }
+    }
+
     private static float popBack(float x) {
         float c1 = 1.70158f, c3 = c1 + 1;
         float t = x - 1;
@@ -597,9 +712,15 @@ public final class HeroArt {
             dragon.draw(d, x, y);
             return;
         }
+        // 披甲聚气 = 入魔：暗红能量从心口爬满全身（pu 0..1），身体越抖越凶
+        float pu = st == Hero.BLOOD && d.appear <= 0 ? clamp((float) (d.stateT / C.BLOOD_BURST), 0, 1) : -1;
         c.save();
         c.translate(x, y);
         c.scale(HS, HS);
+        if (pu >= 0) {
+            float q = (float) Math.floor(d.t * 90), sh = 0.25f + 2.2f * pu * pu;
+            c.translate((Bolt.hash(q, 1.7f) - 0.5f) * 2 * sh, (Bolt.hash(q, 8.3f) - 0.5f) * 1.4f * sh);
+        }
         float extraScale = 1;
         float pop = 1;
         if (d.appear > 0) {
@@ -642,6 +763,7 @@ public final class HeroArt {
 
         if (Hero.winged(st)) wings(d, g, st == Hero.DARKWINGS);
         if (st == Hero.OCTOPUS) octopusBack(d, g);
+        if (pu >= 0) possessBack(d, g, pu);
         if (d.shield > 0 && st == Hero.NORMAL) shield(d, g);
 
         if (use3d && h3 != null && h3.ok()) {
@@ -663,6 +785,7 @@ public final class HeroArt {
         }
         if (st == Hero.DARKWINGS) darkFront(d, g);
         if (st == Hero.OCTOPUS) octopusFront(d, g);
+        if (pu >= 0) possessFront(d, g, pu);
 
         // 喷气背包：两个油罐绑在肚子两侧，火焰朝下喷
         if (st == Hero.JETPACK) {

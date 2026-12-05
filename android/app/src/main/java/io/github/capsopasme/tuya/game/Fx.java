@@ -5,8 +5,11 @@ public final class Fx {
     public static final int PUFF = 0, RING = 1, SHOCK = 2, PART = 3, GLOW = 4, BEAM = 5, RAYS = 6, TEXT = 7,
             GHOST = 8, FEATHER = 9, SPIRAL = 10, FIRE = 11, STREAK = 12, INK = 13,
             BOLT = 14, // 闪电：从 (x, y) 劈到 (a0, a1)，ph 是形状种子，w 是粗细
-            DUST = 15; // 暗红墨粉：一个对象程序化画出 n 粒（w×h 的方块或圆盘里逐粒散开），ph = 种子，size = 散开速度倍数；
+            DUST = 15, // 暗红墨粉：一个对象程序化画出 n 粒（w×h 的方块或圆盘里逐粒散开），ph = 种子，size = 散开速度倍数；
             // col / col2 = 原物体上 / 下半部分的颜色（ARGB，0 = 没有）；(a0, a1) = 冲击波的来源（光遁头）；g > 0 = 反过来：粉末聚拢成形
+            ASH = 16, // 飘落的灰烬：g = 跟着镜头走的比例（越接近 1 越像“挂在屏幕上”，落得越慢）；n > 0 = 带火星的（先烧红再冷成灰）；
+            // size = 左右飘荡的幅度，w = 飘荡的频率，ph = 飘荡相位，col = 灰的颜色
+            INKBOLT = 17; // 水墨雷电：从 (x, y) 劈到 (a0, a1)，ph 是形状种子，w 是粗细，g = 跟着镜头走的比例（1 = 钉在屏幕上）
     // 粒子形状
     public static final int S_DOT = 0, S_STAR = 1, S_FIRE = 2, S_HEART = 3, S_LEAF = 4, S_SHARD = 5;
 
@@ -30,6 +33,6 @@ public final class Fx {
     }
 
     public static boolean front(int k) {
-        return k == RAYS || k == PART || k == FIRE || k == STREAK || k == TEXT || k == BOLT || k == DUST;
+        return k == RAYS || k == PART || k == FIRE || k == STREAK || k == TEXT || k == BOLT || k == DUST || k == ASH || k == INKBOLT;
     }
 }

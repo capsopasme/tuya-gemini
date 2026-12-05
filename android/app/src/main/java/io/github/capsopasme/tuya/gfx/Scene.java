@@ -286,8 +286,10 @@ public final class Scene {
             if (f.delay > 0) continue;
             float fy = (float) f.y;
             int k = f.k;
+            // 灰烬 / 水墨雷电“挂在屏幕上”（跟着镜头走），渲染镜头是插值出来的，要把差的那一小截补上才不抖
+            if (k == Fx.ASH || k == Fx.INKBOLT) fy += (float) f.g * camLerp;
             // 视口外安全裁剪：高速飞行时掉出底部的尾迹粒子跳过显示列表录制
-            if (k == Fx.PART || k == Fx.FIRE || k == Fx.PUFF || k == Fx.FEATHER || k == Fx.STREAK || k == Fx.TEXT) {
+            if (k == Fx.PART || k == Fx.FIRE || k == Fx.PUFF || k == Fx.FEATHER || k == Fx.STREAK || k == Fx.TEXT || k == Fx.ASH) {
                 if (fy < top - 60 || fy > bot + 60) continue;
             } else if (k == Fx.GHOST) {
                 if (fy < top - 120 || fy > bot + 120) continue;
@@ -296,7 +298,7 @@ public final class Scene {
             } else if (k == Fx.DUST) {
                 float pad = (float) f.R + 20;
                 if (fy < top - pad || fy > bot + pad) continue;
-            } else if (k == Fx.BOLT) {
+            } else if (k == Fx.BOLT || k == Fx.INKBOLT) {
                 float y1 = (float) f.a1;
                 if (Math.max(fy, y1) < top - 40 || Math.min(fy, y1) > bot + 40) continue;
             } else {
@@ -438,6 +440,21 @@ public final class Scene {
                 case Fx.DUST:
                     dust(f, al, u, fx, fy);
                     break;
+                case Fx.ASH:
+                    ash(f, al, fx, fy);
+                    break;
+                case Fx.INKBOLT: {
+                    p.ga = 1;
+                    float age = (float) (f.max - f.life);
+                    // 先“啪”地闪白一下：像宣纸被照亮，把已经画好的东西都洗淡（闪光画在雷电下面，墨色的闪电才能黑得压得住）；中间还回闪一次
+                    if (!fxFrozen && age < 0.3f) {
+                        float fl = 0.68f * (float) Math.pow(1 - age / 0.3f, 1.4f) + (age > 0.1f && age < 0.15f ? 0.2f : 0);
+                        p.rectFill(v.x0, top, v.x1 - v.x0, bot - top, Pen.rgba(0xf6efe8, fl));
+                    }
+                    float off = (float) f.g * camLerp;
+                    Bolt.ink(p, fx, fy, (float) f.a0, (float) f.a1 + off, (float) f.w, age, (float) f.ph);
+                    break;
+                }
                 case Fx.STREAK:
                     p.ga = 1;
                     p.line(fx, fy, fx - (float) f.vx * 0.06f, fy - (float) f.vy * 0.06f, Pen.rgba(0xffffff, al * 0.85f), 2);
@@ -461,6 +478,47 @@ public final class Scene {
                     break;
             }
         }
+        p.ga = 1;
+    }
+
+    // ---------- 灰烬 ----------
+    private boolean fxFrozen; // 暂停 / 结算时画的静止场景：不闪光
+    private float camLerp; // 渲染镜头（插值）比物理镜头多出的那一小截，每帧开头更新
+    private Path ashPath;
+
+    /** 一片飘落的灰：不规则的小薄片，一边翻滚一边下落；带火星的先烧红再冷成灰，出生和消失时淡入淡出 */
+    void ash(Fx f, float al, float cx, float cy) {
+        Pen p = pen;
+        Canvas c = p.c;
+        if (ashPath == null) {
+            ashPath = new Path();
+            ashPath.moveTo(-1, -0.3f);
+            ashPath.lineTo(-0.4f, -1);
+            ashPath.lineTo(0.8f, -0.7f);
+            ashPath.lineTo(1, 0.2f);
+            ashPath.lineTo(0.3f, 1);
+            ashPath.lineTo(-0.7f, 0.6f);
+            ashPath.close();
+        }
+        float age = (float) (f.max - f.life);
+        float fade = Math.min(1, age / 0.22f) * Math.min(1, al / 0.35f);
+        float r = (float) f.r;
+        float tumble = 0.28f + 0.72f * Math.abs((float) Math.cos(f.ph * 0.8 + f.rot));
+        float hot = f.n > 0 ? clamp(1 - age / 1.0f, 0, 1) : 0;
+        int col = hot > 0 ? mixArgb(0xff000000 | f.col, 0xffff7a4a, hot) : 0xff000000 | f.col;
+        if (hot > 0.05f) {
+            p.ga = fade * hot * 0.55f;
+            RadialGradient g = Grad.glow(0xff5a3a);
+            Grad.place(g, cx, cy, r * 3.2f, r * 3.2f);
+            p.circleShader(cx, cy, r * 3.2f, g, 1);
+        }
+        p.ga = fade * 0.92f;
+        c.save();
+        c.translate(cx, cy);
+        c.rotate(deg((float) f.rot));
+        c.scale(r, r * tumble);
+        p.fill(ashPath, col);
+        c.restore();
         p.ga = 1;
     }
 
@@ -1022,6 +1080,8 @@ public final class Scene {
         p.ga = 1;
         float a = clamp(alpha, 0, 1);
         float cam = ix(g.pCam, g.camY, a);
+        camLerp = cam - (float) g.camY;
+        fxFrozen = frozen;
         float sh = frozen ? 0 : (float) g.shake;
         float shx = 0, shy = 0;
         if (sh > 0) {
