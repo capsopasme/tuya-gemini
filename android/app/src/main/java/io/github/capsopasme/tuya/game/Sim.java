@@ -22,7 +22,7 @@ public final class Sim {
     static final String[] SND = {"jump", "spring", "tramp", "break", "shoot", "hit", "mdie", "stomp", "pickup", "prop", "jet", "wings",
             "darkwings", "darkflap", "flap", "smash", "fall", "hole", "abduct", "over", "click",
             "life", "revive", "luck", "dragon", "dragonflap", "fireball", "boom", "cloak", "whoosh", "octopus", "octojet",
-            "blood", "zap", "thunder", "chest", "curse", "doom", "crumble", "chest_plain"};
+            "blood", "zap", "thunder", "chest", "curse", "doom", "crumble", "chest_plain", "blood_out", "blood_end", "blood_bolt"};
 
     public static void main(String[] args) {
         if (args.length > 0 && args[0].equals("trace")) {
@@ -648,6 +648,63 @@ public final class Sim {
         if (hoverDy > 200) fails.add("披甲后应该先悬停一下再冲出去：聚气阶段就飞了 " + hoverDy);
         if (g.debris.size() > 0) fails.add("血遁里平台应该化作墨粉，不该有碎片");
         if (y0 - g.dd.y < 3000) fails.add("血遁飞得太慢");
+
+        // 入魔：披甲聚气阶段人定在原地（和暗红能量不会分开），之后才冲出去
+        Game gp = bare(61);
+        gp.dd.x = 160;
+        gp.dd.y = gp.dd.prevY = 500;
+        gp.dd.vy = -420;
+        gp.dd.vx = 260; // 带着冲劲拿到的
+        gp.debugGive(I_BLOOD);
+        double px0 = gp.dd.x, py0 = gp.dd.y, drift = 0, vxEnd = 9e9;
+        for (int i = 0; i < 120 * 3 && gp.dd.state == Hero.BLOOD && gp.dd.stateT < C.BLOOD_BURST; i++) {
+            gp.update(DT, 1); // 方向键按着也不动
+            gp.nEvents = 0;
+            drift = Math.max(drift, Math.max(Math.abs(gp.dd.x - px0), Math.abs(gp.dd.y - py0)));
+            if (gp.dd.stateT < C.BLOOD_BURST - 0.02) vxEnd = gp.dd.vx; // 最后一步已经跨过聚气结束的点，方向键开始生效，不算
+        }
+        System.out.printf(Locale.ROOT, "入魔：聚气阶段身体最多挪动 %.1f px（拿到时带着横向 260、纵向 -420 的冲劲）%n", drift);
+        if (drift > 30) fails.add("披甲聚气时人应该定在原地，实际挪动了 " + drift + " px");
+        if (Math.abs(vxEnd) > 12) fails.add("聚气阶段横向冲劲应该被卸掉：" + vxEnd);
+
+        // 飞行中：灰烬零星坠落（有上限、会消失），偶尔一道水墨雷电（有间隔、收势阶段不再劈）
+        Game gk = bare(63);
+        gk.dd.x = 160;
+        gk.dd.y = gk.dd.prevY = 500;
+        gk.debugGive(I_BLOOD);
+        int ashMax = 0, boltFx = 0, fxMax = 0, boltSnd = 0, lateBolt = 0;
+        double lastBolt = -9, minGap = 9e9;
+        boolean ashSeen = false;
+        for (int i = 0; i < 120 * 12 && gk.dd.state == Hero.BLOOD; i++) {
+            int before = gk.fx.size();
+            gk.update(DT, Math.sin(i * 0.04));
+            for (int k = 0; k < gk.nEvents; k++) {
+                if (gk.events[k] == Snd.BLOOD_BOLT) {
+                    boltSnd++;
+                    double now = gk.dd.stateT;
+                    minGap = Math.min(minGap, now - lastBolt);
+                    lastBolt = now;
+                    if (C.BLOOD_T - now < C.BLOOD_OUT_T + 0.6) lateBolt++;
+                }
+            }
+            gk.nEvents = 0;
+            int na = 0;
+            for (int k = 0; k < gk.fx.size(); k++) {
+                Fx fx = gk.fx.get(k);
+                if (fx.k == Fx.ASH) na++;
+                if (fx.k == Fx.INKBOLT && fx.max - fx.life < 0.02) boltFx++;
+            }
+            ashMax = Math.max(ashMax, na);
+            if (na > 0) ashSeen = true;
+            fxMax = Math.max(fxMax, gk.fx.size());
+        }
+        System.out.printf(Locale.ROOT, "血遁飞行：灰烬同屏最多 %d 片（上限 %d），水墨雷电 %d 道（最小间隔 %.2f 秒），特效总数最多 %d%n", ashMax, Game.ASH_MAX, boltSnd, minGap, fxMax);
+        if (!ashSeen) fails.add("血遁飞行中应该有灰烬坠落");
+        if (ashMax > Game.ASH_MAX) fails.add("灰烬超过同屏上限：" + ashMax);
+        if (boltSnd < 2 || boltSnd > 5) fails.add("血遁飞行里水墨雷电应该偶尔出现 2~5 道，实际 " + boltSnd);
+        if (boltSnd > 1 && minGap < 1.4) fails.add("水墨雷电间隔太短：" + minGap);
+        if (lateBolt > 0) fails.add("收势阶段不该再劈水墨雷电");
+        if (fxMax >= 360) fails.add("特效对象池被灌满：" + fxMax);
 
         // 散去转场：最后 0.6 游戏秒时间和速度一起降下来，雷爆之后慢动作再持续一会儿才恢复
         Game gx = bare(62);

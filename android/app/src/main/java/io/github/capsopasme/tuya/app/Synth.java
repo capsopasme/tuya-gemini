@@ -577,6 +577,23 @@ final class Synth {
                 edges(0.002, 0.1);
                 break;
             }
+            case Snd.BLOOD_BOLT: {
+                // 水墨雷电：撕开宣纸般的一声脆响（高频噼啪 + 一道下滑的嘶声）-> 一记闷雷滚过 -> 古琴般的两下低沉拨弦，余韵里一点暗钟
+                noise(0.06, 0.55, 9500, 0);
+                tone(SQUARE, 3200, 240, 0.08, 0.05, 0);
+                swell(0.2, 0.22, 7600, 1700, 0, 0.12, 1.6);
+                noise(0.05, 0.3, 7200, 0.04);
+                noise(0.04, 0.2, 6000, 0.085);
+                tone(SINE, 72, 30, 1.0, 0.6, 0.05);
+                noise(0.9, 0.3, 380, 0.05);
+                noise(0.45, 0.14, 1100, 0.07);
+                pluck(146.83, 1.1, 0.2, 0.1, 0.35);
+                pluck(220, 0.9, 0.12, 0.17, 0.4);
+                bell(BELL_DARK, 130.81, 1.3, 0.12, 0.08);
+                reverb(0.24, 1.4);
+                edges(0.001, 0.08);
+                break;
+            }
             case Snd.ZAP:
                 // 雷电劈碎：很短的高频噼啪 + 一下方波下滑
                 noise(0.07, 0.34, 8000, 0);
@@ -720,6 +737,7 @@ final class Synth {
             case Snd.BLOOD:
             case Snd.BLOOD_OUT:
             case Snd.BLOOD_END: return 7000;
+            case Snd.BLOOD_BOLT: return 8500;
             default: return 0;
         }
     }
@@ -739,7 +757,8 @@ final class Synth {
             case Snd.BLOOD:
             case Snd.BLOOD_END: return 0.8;
             case Snd.DARKWINGS: return 0.68;
-            case Snd.CHEST: return 0.7;
+            case Snd.CHEST:
+            case Snd.BLOOD_BOLT: return 0.7;
             case Snd.WINGS:
             case Snd.CLOAK:
             case Snd.REVIVE: return 0.62;

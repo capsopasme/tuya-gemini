@@ -36,7 +36,15 @@ final class Haptics {
         final long total;
         VibrationEffect effect;
         boolean usePredefined;
+        /** 系统原生震动原语（线性马达上最细腻）：{原语, 强度百分比, 距上一个的延迟 ms} 三个一组；设备全部支持才用，不支持就退回波形 */
+        int[] prim;
+        boolean usePrim;
         long last = -1_000_000;
+
+        Cue prim(int... triples) {
+            prim = triples;
+            return this;
+        }
 
         Cue(int prio, long gap, int predefined, int... pairs) {
             this.prio = prio;
@@ -109,6 +117,17 @@ final class Haptics {
         } catch (RuntimeException e) {
             Log.w(TAG, "查询预设震动失败，用波形", e);
         }
+        // 原生震动原语：整串都支持才用
+        try {
+            for (Cue c : all()) {
+                if (c == null || c.prim == null) continue;
+                int[] ids = new int[c.prim.length / 3];
+                for (int i = 0; i < ids.length; i++) ids[i] = c.prim[i * 3];
+                c.usePrim = vib.areAllPrimitivesSupported(ids);
+            }
+        } catch (RuntimeException e) {
+            Log.w(TAG, "查询震动原语失败，用波形", e);
+        }
         for (Cue c : all()) if (c != null) c.effect = build(c);
     }
 
@@ -143,7 +162,7 @@ final class Haptics {
         cueConfirm = new Cue(4, 0, NONE, 14, 120, 40, 0, 16, 170, 40, 0, 22, 220);
         // 平台 / 弹跳 / 怪物
         cues[Snd.SPRING] = new Cue(2, 0, NONE, 22, 170);
-        cues[Snd.TRAMP] = new Cue(2, 0, NONE, 18, 210, 22, 0, 30, 140);
+        cues[Snd.TRAMP] = trampoline();
         cues[Snd.BREAK] = new Cue(1, 90, TICK, 10, 80);
         cues[Snd.CRUMBLE] = new Cue(1, 110, TICK, 12, 100);
         cues[Snd.STOMP] = new Cue(2, 0, CLICK, 16, 150);
@@ -176,6 +195,7 @@ final class Haptics {
         cues[Snd.BLOOD] = bloodIn();
         cues[Snd.BLOOD_OUT] = bloodOut();
         cues[Snd.BLOOD_END] = bloodEnd();
+        cues[Snd.BLOOD_BOLT] = bloodBolt();
         cues[Snd.CHEST] = new Cue(4, 0, NONE, 16, 200, 60, 0, 12, 120, 40, 0, 12, 140, 40, 0, 12, 160, 40, 0, 16, 190);
         cues[Snd.CHEST_PLAIN] = new Cue(2, 0, NONE, 16, 170, 70, 0, 14, 120);
         cues[Snd.CURSE] = new Cue(4, 0, HEAVY, 70, 255, 50, 0, 60, 200, 70, 0, 60, 140, 80, 0, 50, 90);
@@ -185,6 +205,29 @@ final class Haptics {
         cueOcto1 = new Cue(3, 0, NONE, 14, 150, 40, 0, 12, 110, 30, 0, 10, 80);
         cueOcto2 = new Cue(3, 0, NONE, 14, 190, 40, 0, 12, 140, 30, 0, 10, 100, 30, 0, 8, 70);
         cues[Snd.OCTOPUS] = cueOcto2;
+    }
+
+    /**
+     * 蹦床：真蹦床脚下的三段手感——
+     * ① 落地的“咚” + 垫面被越压越深（张力 65 毫秒渐强）；② 弹射的一记最脆的；③ 垫面来回晃的余震（约 14 次/秒，一次比一次弱）。
+     * 优先用系统原生原语（THUD → 渐强的 LOW_TICK → CLICK → 一串渐弱的 LOW_TICK），不支持就退回带振幅的波形。
+     */
+    private static Cue trampoline() {
+        Pat p = new Pat();
+        p.add(20, 210).add(12, 0);
+        for (int i = 0; i < 7; i++) p.add(10, 50 + 20 * i); // 越压越深
+        p.add(24, 255).add(14, 0); // 弹射
+        int[] amp = {190, 150, 115, 85, 60, 40, 25};
+        for (int i = 0; i < amp.length; i++) {
+            p.add(i < 5 ? 16 : 13, amp[i]);
+            if (i < amp.length - 1) p.add(50 + 2 * i, 0); // 余震的周期
+        }
+        // 原语的“延迟”是从上一个原语结束算起；不用 SLOW_RISE（它自己就要响半秒，会把弹射拖慢）
+        final int THUD = VibrationEffect.Composition.PRIMITIVE_THUD, CK = VibrationEffect.Composition.PRIMITIVE_CLICK,
+                LOW = VibrationEffect.Composition.PRIMITIVE_LOW_TICK;
+        return new Cue(3, 0, NONE, p.build()).prim(
+                THUD, 85, 0, LOW, 28, 14, LOW, 40, 8, LOW, 54, 8, LOW, 68, 6, CK, 100, 6,
+                LOW, 70, 40, LOW, 55, 52, LOW, 42, 56, LOW, 30, 60, LOW, 20, 64, LOW, 12, 68);
     }
 
     /** 逐段往里加（时长 ms，振幅 0..255）的小工具：长度自己长，不用事先数好数组多大 */
@@ -253,7 +296,32 @@ final class Haptics {
                 90, 255, 40, 0, 80, 220, 60, 0, 70, 170, 70, 0, 60, 130, 80, 0, 50, 90, 90, 0, 40, 60);
     }
 
+    /** 水墨雷电：一记最脆的炸响（“啪”），紧跟一阵闷雷的余震一次比一次弱 */
+    private static Cue bloodBolt() {
+        Pat p = new Pat();
+        p.add(14, 255).add(12, 0).add(10, 210).add(26, 0);
+        int[] amp = {200, 160, 125, 95, 70, 48, 30};
+        for (int i = 0; i < amp.length; i++) {
+            p.add(34 + 6 * i, amp[i]);
+            if (i < amp.length - 1) p.add(26 + 6 * i, 0);
+        }
+        final int CK = VibrationEffect.Composition.PRIMITIVE_CLICK, THUD = VibrationEffect.Composition.PRIMITIVE_THUD,
+                LOW = VibrationEffect.Composition.PRIMITIVE_LOW_TICK;
+        return new Cue(3, 0, NONE, p.build()).prim(
+                CK, 100, 0, CK, 80, 8, THUD, 100, 14,
+                LOW, 80, 30, LOW, 66, 44, LOW, 52, 50, LOW, 40, 56, LOW, 28, 62, LOW, 16, 70);
+    }
+
     private VibrationEffect build(Cue c) {
+        if (c.usePrim && c.prim != null) {
+            try {
+                VibrationEffect.Composition comp = VibrationEffect.startComposition();
+                for (int i = 0; i + 2 < c.prim.length; i += 3) comp.addPrimitive(c.prim[i], c.prim[i + 1] / 100f, c.prim[i + 2]);
+                return comp.compose();
+            } catch (RuntimeException e) {
+                Log.w(TAG, "生成原语震动失败，改用波形", e);
+            }
+        }
         try {
             if (c.usePredefined && c.ms.length == 1) return VibrationEffect.createPredefined(c.predefined);
             if (ampControl) {
