@@ -217,7 +217,8 @@ public final class HeroArt {
     }
 
     // ---------- 静态路径与渐变缓存 ----------
-    private RadialGradient wingGlowGold, wingGlowDark, octoGlow, octoCrownGrad;
+    private RadialGradient wingGlowGold, wingGlowDark;
+    private final RadialGradient[] octoGlowT = new RadialGradient[3], octoCrownGradT = new RadialGradient[3], octoJetT = new RadialGradient[3];
     private final RadialGradient[] shieldGrad = new RadialGradient[7];
     private static final int[] SHIELD_EDGE = {0x73ffe278, 0x73a050ff, 0x80ff6e96, 0x80ff6a2a, 0x80a8d0ff, 0x8046e6d8, 0x8c9a0c20};
     private static final int[] SHIELD_DASH = {0xe6f0be32, 0xf2be82ff, 0xf2ff7aa0, 0xf2ffb04a, 0xf2e8f4ff, 0xf27ef7ee, 0xf2d02a44};
@@ -263,7 +264,6 @@ public final class HeroArt {
     };
     private final float[] armCfg = new float[8];
     private static final float[][] CAP_SPOTS = {{-7, -9, 1.8f}, {5, -12, 1.5f}, {8.5f, -6, 1.3f}, {-2, -14, 1.1f}};
-    private RadialGradient octoJet;
 
     /**
      * 章鱼之力（背后）：海蓝珊瑚光晕 + 向下喷的水流 + 六条渐细的吸盘触手。
@@ -272,13 +272,18 @@ public final class HeroArt {
      */
     void octopusBack(Hero d, Geom g) {
         Canvas c = p.c;
-        float T = (float) C.OCTO_T;
+        Art.octoTier = d.octoTier < 0 ? 0 : d.octoTier > 2 ? 2 : d.octoTier;
+        int tr = Art.octoTier;
+        float T = (float) C.OCTO_TIER_T[tr];
         float left = T - (float) d.stateT;
         float t = (float) d.t;
         float open = clamp((float) d.stateT / 0.22f, 0, 1);
         float r = 60 * (0.6f + 0.4f * open);
-        if (octoGlow == null)
-            octoGlow = Grad.radial(0, 0, 1, new int[]{0x8c5ef2e6, 0x40ff6478, 0x00ff6478}, new float[]{0, 0.52f, 1});
+        if (octoGlowT[tr] == null) {
+            int ga = Art.pal(Art.P_GLOW), gb = Art.pal(Art.P_AURA);
+            octoGlowT[tr] = Grad.radial(0, 0, 1, new int[]{0x8c000000 | ga, 0x40000000 | gb, gb & 0xffffff}, new float[]{0, 0.52f, 1});
+        }
+        RadialGradient octoGlow = octoGlowT[tr];
         Grad.place(octoGlow, 0, g.by + 8, r, r);
         p.circleShader(0, g.by + 8, r, octoGlow, 1);
 
@@ -287,7 +292,8 @@ public final class HeroArt {
         // 向下喷射的水流：收拢的一瞬间最长最亮
         float jetLen = (30 + 46 * pk) * open;
         float jw = (9 + 5 * pk) * open;
-        if (octoJet == null) octoJet = Grad.radial(0, 0, 1, new int[]{0xb3c8fffa, 0x667ef7ee, 0x007ef7ee}, new float[]{0, 0.5f, 1});
+        if (octoJetT[tr] == null) octoJetT[tr] = Grad.radial(0, 0, 1, new int[]{0xb3000000 | Art.OCTO_JET_HI[tr], 0x66000000 | Art.pal(Art.P_GLOW), Art.pal(Art.P_GLOW)}, new float[]{0, 0.5f, 1});
+        RadialGradient octoJet = octoJetT[tr];
         Path jet = p.begin();
         float jy = g.by + 14;
         jet.moveTo(-jw, jy);
@@ -332,6 +338,8 @@ public final class HeroArt {
         float t = (float) d.t;
         float open = clamp((float) d.stateT / 0.2f, 0, 1);
         float hx = g.top[0], hy = g.top[1] - 2;
+        Art.octoTier = d.octoTier < 0 ? 0 : d.octoTier > 2 ? 2 : d.octoTier;
+        int tr = Art.octoTier;
         float pk = octoStroke(octoPhase(d));
         float flap = (pk - 0.5f) * 0.6f; // 耳鳍跟着划水节奏扇
         float k = Math.max(0.05f, open);
@@ -343,23 +351,25 @@ public final class HeroArt {
             c.save();
             c.translate(s * 10, -7);
             c.rotate(deg(s * (-0.25f + flap)));
-            p.ovalInk(s * 3.5f, 0, 5.2f, 2.8f, 0xfff0586c, 1.6f);
+            p.ovalInk(s * 3.5f, 0, 5.2f, 2.8f, Art.pal(Art.P_FIN), 1.6f);
             c.restore();
         }
         // 章鱼冠帽（静态路径复用）
-        if (octoCrownGrad == null)
-            octoCrownGrad = Grad.conical(-4, -10, 2, 0, -6, 18, new int[]{0xffff987c, 0xffe83a58, 0xff9b1942}, new float[]{0, 0.55f, 1});
+        if (octoCrownGradT[tr] == null)
+            octoCrownGradT[tr] = Grad.conical(-4, -10, 2, 0, -6, 18, new int[]{Art.pal(Art.PB_L), Art.pal(Art.PB_M), Art.pal(Art.PB_D)}, new float[]{0, 0.55f, 1});
+        RadialGradient octoCrownGrad = octoCrownGradT[tr];
         // 冠帽随喷水一缩一胀
         c.save();
         float sq = 1 + 0.08f * (pk - 0.5f);
         c.scale(1 / sq, sq, 0, 1);
         p.fillShader(octoCapPath, octoCrownGrad, 1);
-        for (int i = 0; i < 4; i++) p.ovalFill(CAP_SPOTS[i][0], CAP_SPOTS[i][1], CAP_SPOTS[i][2], CAP_SPOTS[i][2] * 0.8f, 0x40801030);
+        for (int i = 0; i < 4; i++) p.ovalFill(CAP_SPOTS[i][0], CAP_SPOTS[i][1], CAP_SPOTS[i][2], CAP_SPOTS[i][2] * 0.8f, Art.pal(Art.P_SPOT));
         p.stroke(octoCapPath, INK, 1.9f);
         // 帽檐一圈会呼吸的海蓝宝石 + 高光
         float gl = 0.6f + 0.4f * (float) Math.sin(t * 6);
-        p.circle(0, -6.5f, 3.2f + gl, Pen.rgba(0x7ef7ee, 0.35f * gl));
-        p.circleInk(0, -6.5f, 2.4f, 0xff7ef7ee, 1.1f);
+        int gem = Art.pal(Art.P_GLOW);
+        p.circle(0, -6.5f, 3.2f + gl, Pen.rgba(gem, 0.35f * gl));
+        p.circleInk(0, -6.5f, 2.4f, 0xff000000 | gem, 1.1f);
         p.circle(-0.7f, -7.2f, 0.8f, 0xffffffff);
         p.circle(-6, -3, 1.5f, 0xe69efcf2);
         p.circle(6, -3, 1.5f, 0xe69efcf2);
@@ -367,7 +377,7 @@ public final class HeroArt {
         c.restore();
         // 头顶悬着的海蓝灵环（和章鱼怪头上的一样）
         float ry = -22 + (float) Math.sin(t * 3) * 1.4f;
-        p.ovalStroke(0, ry, 11, 3.2f, Pen.rgba(0x7ef7ee, 0.85f), 1.8f);
+        p.ovalStroke(0, ry, 11, 3.2f, Pen.rgba(gem, 0.85f), 1.8f);
         p.ovalStroke(0, ry, 11, 3.2f, 0x99ffffff, 0.7f);
         for (int i = 0; i < 3; i++) {
             float a = t * 3 + i * TAU / 3;
@@ -384,7 +394,7 @@ public final class HeroArt {
             float depth = 0.45f + 0.55f * (0.5f + 0.5f * (float) Math.sin(a));
             float bx = (float) Math.cos(a) * 35, by = (float) Math.sin(a) * 11;
             float br = (2.4f + 1.8f * depth) * open;
-            p.circle(bx, by, br, Pen.rgba(0x7ef7ee, 0.35f * depth));
+            p.circle(bx, by, br, Pen.rgba(gem, 0.35f * depth));
             p.circleStroke(bx, by, br, Pen.rgba(0xffffff, 0.85f * depth), 1.3f);
         }
         c.restore();
@@ -573,6 +583,12 @@ public final class HeroArt {
         }
     }
 
+    private static float popBack(float x) {
+        float c1 = 1.70158f, c3 = c1 + 1;
+        float t = x - 1;
+        return 1 + c3 * t * t * t + c1 * t * t;
+    }
+
     // ---------- 整个角色 ----------
     void drawAt(Hero d, float x, float y, float viewScale) {
         Canvas c = p.c;
@@ -585,13 +601,29 @@ public final class HeroArt {
         c.translate(x, y);
         c.scale(HS, HS);
         float extraScale = 1;
+        float pop = 1;
+        if (d.appear > 0) {
+            // 血遁散去：小海星从暗红粉末里聚形，弹性地“蹦”回正常大小
+            pop = Math.max(0.05f, popBack(clamp(1 - (float) d.appear / 0.5f, 0, 1)));
+        } else if (st == Hero.BLOOD) {
+            // 披甲聚气：三记越来越急的心跳，整个身体跟着鼓一下
+            float u = clamp((float) (d.stateT / C.BLOOD_BURST), 0, 1);
+            float b = Math.max(0, (float) Math.sin(u * 3 * Art.TAU));
+            pop = 1 + 0.12f * b * b * (0.5f + 0.5f * u);
+        }
+        if (pop != 1) {
+            c.translate(0, -24);
+            c.scale(pop, pop);
+            c.translate(0, 24);
+            extraScale = pop;
+        }
         if (st == Hero.BLACKHOLE || st == Hero.ABDUCTED) {
             float sc = Math.max(0.01f, (float) d.scale);
             c.translate(0, -24);
             c.rotate(deg((float) d.spin));
             c.scale(sc, sc);
             c.translate(0, 24);
-            extraScale = sc;
+            extraScale *= sc;
         } else if (st == Hero.DEAD) {
             c.rotate(deg((float) Math.sin(d.spin) * 0.25f), 0, -24);
         }

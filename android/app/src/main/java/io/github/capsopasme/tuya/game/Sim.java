@@ -22,7 +22,7 @@ public final class Sim {
     static final String[] SND = {"jump", "spring", "tramp", "break", "shoot", "hit", "mdie", "stomp", "pickup", "prop", "jet", "wings",
             "darkwings", "darkflap", "flap", "smash", "fall", "hole", "abduct", "over", "click",
             "life", "revive", "luck", "dragon", "dragonflap", "fireball", "boom", "cloak", "whoosh", "octopus", "octojet",
-            "blood", "zap", "thunder", "chest", "curse", "doom", "crumble"};
+            "blood", "zap", "thunder", "chest", "curse", "doom", "crumble", "chest_plain"};
 
     public static void main(String[] args) {
         if (args.length > 0 && args[0].equals("trace")) {
@@ -600,38 +600,85 @@ public final class Sim {
         }
         g.holes.add(new Hole(40, -1200, 28));
         double y0 = g.dd.y;
-        double hoverDy = 0;
+        double hoverDy = 0, introReal = -1, minScale = 1, midScale = 0;
         int dustMax = 0;
         boolean dustSeen = false;
-        for (int i = 0; i < 120 * 2; i++) {
+        for (int i = 0; i < 120 * 4; i++) {
             g.update(DT, Math.sin(i * 0.05));
             g.nEvents = 0;
-            if (i == (int) (C.BLOOD_HOVER * 120) - 2) hoverDy = y0 - g.dd.y;
+            if (i == 0) minScale = g.timeScale;
+            if (introReal < 0 && g.dd.stateT >= C.BLOOD_BURST) {
+                introReal = i * DT;
+                hoverDy = y0 - g.dd.y;
+            }
+            if (i == 120 * 4 - 1) midScale = g.timeScale;
             int nd = 0;
             for (int k = 0; k < g.fx.size(); k++) if (g.fx.get(k).k == Fx.DUST) nd++;
             dustMax = Math.max(dustMax, nd);
             if (nd > 0) dustSeen = true;
             if (g.dd.state != Hero.BLOOD) break;
         }
-        int deadP = 0, deadM = 0, passed = 0;
+        // 被冲击波扫到的东西最迟 0.55 秒后化灰：已经被甩在光遁头下面 700 px 以外的，必须都化完了
+        double headY = g.dd.y - C.CENTER;
+        int deadP = 0, deadM = 0, passed = 0, passedM = 0, passedH = 0;
         for (Platform p : ps) {
-            if (p.y < g.dd.y - C.CENTER - C.BLOOD_REACH_UP) continue;
+            if (p.y < headY + 700) continue;
             passed++;
             if (p.dead) deadP++;
         }
-        for (Monster m : ms) if (m.dead) deadM++;
-        System.out.printf(Locale.ROOT, "暗红血铠 2 秒内：路过平台 %d 块，劈碎 %d 块；怪物 %d/%d；黑洞剩 %d%n", passed, deadP, deadM, mons, g.holes.size());
-        if (g.dd.state != Hero.BLOOD) fails.add("血遁 2 秒内被打断了");
-        if (passed < 15 || deadP < passed) fails.add("暗红血铠没有粉碎沿途全部平台：" + deadP + "/" + passed);
-        if (deadM < mons - 1) fails.add("暗红血铠没有劈碎沿途的怪物：" + deadM + "/" + mons);
-        if (!g.holes.isEmpty()) fails.add("暗红血铠没有劈碎沿途的黑洞");
+        for (Monster m : ms) {
+            if (m.y < headY + 700) continue;
+            passedM++;
+            if (m.dead) deadM++;
+        }
+        for (int k = 0; k < g.holes.size(); k++) if (g.holes.get(k).y > headY + 700) passedH++;
+        System.out.printf(Locale.ROOT, "暗红血铠 4 秒内：被甩在身后的平台 %d 块，化灰 %d 块；怪物 %d/%d；没化的黑洞 %d%n", passed, deadP, deadM, passedM, passedH);
+        System.out.printf(Locale.ROOT, "披甲转场：聚气 %.2f 真实秒（时间流速 %.2f），冲出去时流速 %.2f，悬停 %.0f px；墨粉特效同屏最多 %d 团（上限 %d）%n",
+                introReal, minScale, midScale, hoverDy, dustMax, Game.DUST_MAX);
+        if (g.dd.state != Hero.BLOOD) fails.add("血遁 4 秒内被打断了");
+        if (passed < 12 || deadP < passed) fails.add("暗红血铠没有粉碎沿途全部平台：" + deadP + "/" + passed);
+        if (passedM < 3 || deadM < passedM) fails.add("暗红血铠没有劈碎沿途的怪物：" + deadM + "/" + passedM);
+        if (passedH != 0) fails.add("暗红血铠没有劈碎沿途的黑洞");
         if (g.lives != 1) fails.add("被劈碎的平台上的生命果实应该顺手收走");
-        System.out.printf(Locale.ROOT, "披甲悬停 %.0f px；墨粉特效同屏最多 %d 团（上限 %d）%n", hoverDy, dustMax, Game.DUST_MAX);
         if (!dustSeen) fails.add("平台、怪物化灰后应该有墨粉特效");
         if (dustMax > Game.DUST_MAX) fails.add("墨粉特效超过同屏上限：" + dustMax);
-        if (hoverDy > 150) fails.add("披甲后应该先悬停一下再冲出去：0.3 秒就飞了 " + hoverDy);
+        if (!(minScale < 0.35)) fails.add("披甲转场应该是慢动作：时间流速 " + minScale);
+        if (!(introReal > 0.85 && introReal < 1.2)) fails.add("披甲聚气应该约 1 个真实秒：" + introReal);
+        if (!(midScale > 0.99)) fails.add("冲出去之后时间应该恢复正常：" + midScale);
+        if (hoverDy > 200) fails.add("披甲后应该先悬停一下再冲出去：聚气阶段就飞了 " + hoverDy);
         if (g.debris.size() > 0) fails.add("血遁里平台应该化作墨粉，不该有碎片");
         if (y0 - g.dd.y < 3000) fails.add("血遁飞得太慢");
+
+        // 散去转场：最后 0.6 游戏秒时间和速度一起降下来，雷爆之后慢动作再持续一会儿才恢复
+        Game gx = bare(62);
+        gx.dd.x = 160;
+        gx.dd.y = gx.dd.prevY = 500;
+        gx.debugGive(I_BLOOD);
+        double outMin = 1, vEnd = 0, realOut = 0;
+        boolean sawOutEvent = false;
+        for (int i = 0; i < 120 * 14; i++) {
+            gx.update(DT, 0);
+            for (int k = 0; k < gx.nEvents; k++) if (gx.events[k] == Snd.BLOOD_OUT) sawOutEvent = true;
+            gx.nEvents = 0;
+            if (gx.dd.state == Hero.BLOOD && C.BLOOD_T - gx.dd.stateT < C.BLOOD_OUT_T) {
+                outMin = Math.min(outMin, gx.timeScale);
+                vEnd = gx.dd.vy;
+                realOut += DT;
+            }
+            if (gx.dd.state != Hero.BLOOD && gx.dd.stateT > 0.01 + 0) break;
+        }
+        double afterReal = 0;
+        for (int i = 0; i < 120 * 2 && gx.slowAfter > 0; i++) {
+            gx.update(DT, 0);
+            gx.nEvents = 0;
+            afterReal += DT;
+        }
+        System.out.printf(Locale.ROOT, "散去转场：慢动作最低 %.2f 倍，收势 %.2f 真实秒，收势末速度 %.0f，雷爆后慢动作持续 %.2f 秒%n", outMin, realOut, vEnd, afterReal);
+        if (!sawOutEvent) fails.add("血遁散去应该有收势音效事件");
+        if (!(outMin < 0.4)) fails.add("血遁散去应该降到慢动作：" + outMin);
+        if (!(realOut > 0.9)) fails.add("血遁散去的收势应该拉长到 1 个真实秒左右：" + realOut);
+        if (!(Math.abs(vEnd) < 600)) fails.add("血遁散去时速度应该降下来：" + vEnd);
+        if (!(afterReal > 0.4 && gx.timeScale > 0.99)) fails.add("雷爆后慢动作应该持续一小会儿再恢复：" + afterReal);
 
         // 散去时：屏幕上方更远处（前方一段距离内）的怪物和黑洞被电成粉末
         Game ge = bare(61);
@@ -653,6 +700,10 @@ public final class Sim {
                 placed = true;
             }
             if (placed && ge.dd.state != Hero.BLOOD) break;
+        }
+        for (int i = 0; i < 120 * 2; i++) { // 被雷点名的东西在冲击波扫到后才化灰（慢动作里要多等一会儿）
+            ge.update(DT, 0);
+            ge.nEvents = 0;
         }
         if (!placed || far == null || !far.dead || !far.gone) fails.add("血遁散去时前方的怪物应该被电成粉末");
         if (ge.holes.contains(farHole)) fails.add("血遁散去时前方的黑洞应该被电成粉末");
@@ -692,31 +743,43 @@ public final class Sim {
         System.out.printf(Locale.ROOT, "血遁结束后能继续爬：%d/10%n", ok);
     }
 
-    /** 随机宝箱：七成史诗级道具、三成生命 -1；没有生命时不会死 */
+    /** 随机宝箱：4 : 4 : 3 = 史诗级道具 : 普通道具 : 生命 -1；没有生命时开到生命 -1 当场毙命 */
     static void chestTests(List<String> fails) {
-        int good = 0, curse = 0, n = 400;
+        int epic = 0, plain = 0, curse = 0, n = 1100;
         int[] got = new int[16];
+        int[] plainGot = new int[16];
         for (int i = 0; i < n; i++) {
             Game g = bare(1000 + i);
             g.dd.x = 160;
             g.dd.y = 400;
             g.lives = 2;
             g.debugGive(I_CHEST);
-            if (g.chestGood) {
-                good++;
+            if (g.chestKind == 0) {
+                epic++;
                 got[g.dd.state]++;
-                if (!Hero.flying(g.dd.state) || g.lives != 2) fails.add("宝箱开出史诗道具后应该立刻用上");
+                if (!g.chestGood || !Hero.flying(g.dd.state) || g.lives != 2) fails.add("宝箱开出史诗道具后应该立刻用上");
+            } else if (g.chestKind == 1) {
+                plain++;
+                plainGot[g.chestItem]++;
+                if (!g.chestGood || g.lives != 2) fails.add("宝箱开出普通道具不应该扣命");
+                boolean flies = g.chestItem == I_JET || g.chestItem == I_PROP;
+                if (flies && !Hero.flying(g.dd.state)) fails.add("宝箱开出喷气背包 / 螺旋桨帽后应该立刻飞起来");
+                if (!flies && !(g.dd.vy < -900 && g.dd.state == Hero.NORMAL)) fails.add("宝箱开出弹簧 / 蹦床后应该立刻弹起来，vy=" + g.dd.vy);
             } else {
                 curse++;
-                if (g.lives != 1 || g.dd.state != Hero.NORMAL) fails.add("宝箱诅咒应该生命 -1");
+                if (g.chestGood || g.lives != 1 || g.dd.state != Hero.NORMAL) fails.add("宝箱生命 -1 应该扣一条命");
             }
             if (fails.size() > 50) break;
         }
-        System.out.printf(Locale.ROOT, "随机宝箱 %d 次：史诗 %d（飞翼 %d 紫翼 %d 斗篷 %d 飞龙 %d 血铠 %d），诅咒 %d%n", n, good, got[Hero.WINGS],
-                got[Hero.DARKWINGS], got[Hero.CLOAK], got[Hero.DRAGON], got[Hero.BLOOD], curse);
-        if (Math.abs(curse / (double) n - C.CHEST_CURSE_P) > 0.07) fails.add("宝箱诅咒概率不对：" + curse + "/" + n);
+        System.out.printf(Locale.ROOT, "随机宝箱 %d 次：史诗 %d（飞翼 %d 紫翼 %d 斗篷 %d 飞龙 %d 血铠 %d），普通 %d（喷气 %d 螺旋桨 %d 蹦床 %d 弹簧 %d），生命 -1 %d%n", n, epic,
+                got[Hero.WINGS], got[Hero.DARKWINGS], got[Hero.CLOAK], got[Hero.DRAGON], got[Hero.BLOOD], plain, plainGot[I_JET], plainGot[I_PROP],
+                plainGot[I_TRAMP], plainGot[I_SPRING], curse);
+        if (Math.abs(epic / (double) n - 4 / 11.0) > 0.05) fails.add("宝箱史诗概率不对（应约 4/11）：" + epic + "/" + n);
+        if (Math.abs(plain / (double) n - 4 / 11.0) > 0.05) fails.add("宝箱普通道具概率不对（应约 4/11）：" + plain + "/" + n);
+        if (Math.abs(curse / (double) n - 3 / 11.0) > 0.05) fails.add("宝箱生命 -1 概率不对（应约 3/11）：" + curse + "/" + n);
         if (got[Hero.WINGS] == 0 || got[Hero.DARKWINGS] == 0 || got[Hero.CLOAK] == 0 || got[Hero.DRAGON] == 0 || got[Hero.BLOOD] == 0)
             fails.add("宝箱没有开出全部史诗道具");
+        if (plainGot[I_JET] == 0 || plainGot[I_PROP] == 0 || plainGot[I_TRAMP] == 0 || plainGot[I_SPRING] == 0) fails.add("宝箱没有开出全部普通道具");
         // 赌命：没有生命时开出诅咒当场毙命，开出史诗道具照常用上
         int died = 0, flew = 0;
         for (int i = 0; i < 60; i++) {
@@ -727,7 +790,7 @@ public final class Sim {
             g.debugGive(I_CHEST);
             if (g.chestGood) {
                 flew++;
-                if (!Hero.flying(g.dd.state)) fails.add("0 条命开出史诗道具也应该用上");
+                if (g.chestKind == 0 && !Hero.flying(g.dd.state)) fails.add("0 条命开出史诗道具也应该用上");
             } else {
                 died++;
                 if (g.dd.state != Hero.DEAD) fails.add("0 条命开到诅咒应该当场毙命");
@@ -810,53 +873,68 @@ public final class Sim {
         for (int i = 0; i < 6; i++) g.update(DT, 0);
         if (g.dd.state != Hero.DEAD) fails.add("侧面撞到章鱼怪应该会死，实际状态 " + g.dd.state);
 
-        // 踩到章鱼怪头顶：继承章鱼之力，一路撞碎怪物，飞行约 2500 分（5000px）
-        g = bare(52);
-        g.dd.x = 160;
-        g.dd.y = g.dd.prevY = 360;
-        g.dd.vy = 260;
-        Monster stomp = g.makeMonster(M_OCTO, 160, 400);
-        stomp.vx = 0;
-        stomp.t = 0;
-        g.monsters.add(stomp);
-        Monster obstacle = g.makeMonster(M_BLOB, 160, 120);
-        obstacle.amp = 0;
-        g.monsters.add(obstacle);
-        double y0 = 400;
-        double top = y0;
-        boolean entered = false, smashed = false, stomped = false;
-        for (int i = 0; i < 120 * 7; i++) {
-            g.update(DT, 0);
-            g.nEvents = 0;
-            if (!stomped && stomp.dead) stomped = true;
-            if (!smashed && obstacle.dead) smashed = true;
-            if (!entered && g.dd.state == Hero.OCTOPUS) {
-                entered = true;
-                y0 = g.dd.y;
-                top = y0;
+        // 踩到章鱼怪头顶：继承章鱼之力，一路撞碎怪物。三档：青绿 约 800 分、紫 约 1400 分、珊瑚红 约 2500 分（5000px，和原来一样）
+        double[] lo = {1400, 2400, 4600}, hi = {2000, 3200, 5400};
+        double[] heights = new double[3];
+        for (int tier = 0; tier < 3; tier++) {
+            g = bare(52);
+            g.dd.x = 160;
+            g.dd.y = g.dd.prevY = 360;
+            g.dd.vy = 260;
+            Monster stomp = g.makeMonster(M_OCTO, 160, 400);
+            stomp.vx = 0;
+            stomp.t = 0;
+            stomp.tier = tier;
+            g.monsters.add(stomp);
+            Monster obstacle = g.makeMonster(M_BLOB, 160, 120);
+            obstacle.amp = 0;
+            g.monsters.add(obstacle);
+            double y0 = 400;
+            double top = y0;
+            boolean entered = false, smashed = false, stomped = false;
+            for (int i = 0; i < 120 * 7; i++) {
+                g.update(DT, 0);
+                g.nEvents = 0;
+                if (!stomped && stomp.dead) stomped = true;
+                if (!smashed && obstacle.dead) smashed = true;
+                if (!entered && g.dd.state == Hero.OCTOPUS) {
+                    entered = true;
+                    y0 = g.dd.y;
+                    top = y0;
+                }
+                if (entered) {
+                    top = Math.min(top, g.dd.y);
+                    if (g.dd.state == Hero.NORMAL && g.dd.vy > 0) break;
+                }
             }
-            if (entered) {
-                top = Math.min(top, g.dd.y);
-                if (g.dd.state == Hero.NORMAL && g.dd.vy > 0) break;
-            }
+            double h = y0 - top;
+            heights[tier] = h;
+            if (!stomped) fails.add("踩到章鱼怪后它应该死掉（档位 " + tier + "）");
+            if (!entered) fails.add("踩到章鱼怪头顶没有触发章鱼之力（档位 " + tier + "）");
+            if (!smashed) fails.add("章鱼之力飞行中没有撞碎路上的怪物（档位 " + tier + "）");
+            if (g.dd.octoTier != tier) fails.add("章鱼之力的档位应该继承自章鱼怪：" + g.dd.octoTier + " vs " + tier);
+            if (!(h >= lo[tier] && h <= hi[tier])) fails.add("章鱼之力（档位 " + tier + "）应飞行 " + (lo[tier] / 2) + "~" + (hi[tier] / 2) + " 分，实际 " + (h / 2) + " 分");
+            if (g.dd.shieldKind != Hero.SHIELD_OCTO) fails.add("章鱼之力结束后应为海蓝护盾");
+            if (!(g.dd.glide > 0 || g.dd.glideK > 0)) fails.add("章鱼之力结束后应进入慢落");
         }
-        double h = y0 - top;
-        System.out.printf(Locale.ROOT, "章鱼之力飞行高度 %.0f px（约 %.0f 分）%n", h, h / 2);
-        if (!stomped) fails.add("踩到章鱼怪后它应该死掉");
-        if (!entered) fails.add("踩到章鱼怪头顶没有触发章鱼之力");
-        if (!smashed) fails.add("章鱼之力飞行中没有撞碎路上的怪物");
-        if (!(h >= 4600 && h <= 5400)) fails.add("章鱼之力应飞行 2500 分左右（5000px），实际 " + (h / 2) + " 分");
-        if (g.dd.shieldKind != Hero.SHIELD_OCTO) fails.add("章鱼之力结束后应为海蓝护盾");
-        if (!(g.dd.glide > 0 || g.dd.glideK > 0)) fails.add("章鱼之力结束后应进入慢落");
+        System.out.printf(Locale.ROOT, "章鱼之力飞行高度：青绿 %.0f px（约 %.0f 分），紫 %.0f px（约 %.0f 分），珊瑚红 %.0f px（约 %.0f 分）%n",
+                heights[0], heights[0] / 2, heights[1], heights[1] / 2, heights[2], heights[2] / 2);
+        if (!(heights[0] < heights[1] && heights[1] < heights[2])) fails.add("章鱼之力三档应该越来越强");
+        if (C.OCTO_TIER_V[0] >= C.OCTO_TIER_V[1] || C.OCTO_TIER_V[1] >= C.OCTO_TIER_V[2] || C.OCTO_TIER_V[2] != 1150) fails.add("章鱼之力三档速度应递增，最强一档保持 1150");
+        if (C.OCTO_TIER_T[2] != 4.55) fails.add("最强一档章鱼之力时长应保持 4.55 秒");
 
         // 关卡生成里会自然刷出更多章鱼怪（普通 / 畅快模式都要够常见）
         int octos = 0, chillOctos = 0;
+        int[] tierN = new int[3];
         for (int seed = 1; seed <= 20; seed++) {
             Game gg = new Game(new Rng(seed * 4999));
             gg.H = 560;
             gg.reset();
             while (gg.scoreAtY(gg.topY) < 15000) gg.genRow();
-            for (Monster m : gg.monsters) if (m.kind == M_OCTO) octos++;
+            for (Monster m : gg.monsters) if (m.kind == M_OCTO) {
+                octos++;
+                tierN[m.tier]++;
+            }
 
             Game gc = new Game(new Rng(seed * 4999));
             gc.chill = true;
@@ -865,7 +943,9 @@ public final class Sim {
             while (gc.scoreAtY(gc.topY) < 15000) gc.genRow();
             for (Monster m : gc.monsters) if (m.kind == M_OCTO) chillOctos++;
         }
-        System.out.printf(Locale.ROOT, "20 局（0~15000 分）共自然刷出章鱼怪：普通 %d 只，畅快 %d 只%n", octos, chillOctos);
+        System.out.printf(Locale.ROOT, "20 局（0~15000 分）共自然刷出章鱼怪：普通 %d 只（青绿 %d 紫 %d 珊瑚红 %d），畅快 %d 只%n", octos, tierN[0], tierN[1], tierN[2], chillOctos);
+        for (int i = 0; i < 3; i++)
+            if (Math.abs(tierN[i] / (double) octos - C.OCTO_TIER_P[i]) > 0.1) fails.add("章鱼怪档位 " + i + " 的比例不对：" + tierN[i] + "/" + octos);
         if (octos < 80) fails.add("普通模式章鱼怪数量偏少：" + octos);
         if (chillOctos < 50) fails.add("畅快模式章鱼怪数量偏少：" + chillOctos);
     }

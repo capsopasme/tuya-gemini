@@ -61,6 +61,7 @@ final class GameView extends View implements Choreographer.FrameCallback {
     final Scene scene = new Scene();
     final Ui ui;
     final Sfx sfx;
+    final Haptics hap;
     final Host host;
 
     private boolean running;
@@ -76,12 +77,14 @@ final class GameView extends View implements Choreographer.FrameCallback {
     private String pendingScene;
     private boolean ciBot, ciFrozen, ciLoop;
 
-    GameView(Context ctx, Store store, Sfx sfx, Host host) {
+    GameView(Context ctx, Store store, Sfx sfx, Haptics hap, Host host) {
         super(ctx);
         this.store = store;
         this.sfx = sfx;
+        this.hap = hap;
         this.host = host;
         ui = new Ui(scene, store, tilt);
+        ui.vibSupported = hap.supported();
         applySettings();
         game.best = store.best;
         setFocusable(true);
@@ -91,6 +94,8 @@ final class GameView extends View implements Choreographer.FrameCallback {
     void applySettings() {
         tilt.sens = Store.SENS[store.sens];
         sfx.enabled = store.sound;
+        hap.enabled = store.vibrate;
+        if (!store.vibrate) hap.cancel();
         scene.hero.use3d = store.hero3d;
         host.setPerfListening(store.perf);
     }
@@ -108,6 +113,7 @@ final class GameView extends View implements Choreographer.FrameCallback {
 
     void stop() {
         running = false;
+        hap.cancel();
         Choreographer.getInstance().removeFrameCallback(this);
         pause();
     }
@@ -195,6 +201,7 @@ final class GameView extends View implements Choreographer.FrameCallback {
     }
 
     void pause() {
+        hap.cancel();
         if (ui.screen != Ui.PLAY || game.phase != Game.PLAY || ciBot) return;
         game.clearShots();
         ui.go(Ui.PAUSE, false);
@@ -209,6 +216,7 @@ final class GameView extends View implements Choreographer.FrameCallback {
     }
 
     void toMenu() {
+        hap.cancel();
         ui.go(Ui.MENU, false);
     }
 
@@ -222,6 +230,7 @@ final class GameView extends View implements Choreographer.FrameCallback {
 
     void act(int id) {
         sfx.play(Snd.CLICK);
+        if (id != Ui.B_VIBE) hap.click();
         switch (id) {
             case Ui.B_PLAY:
             case Ui.B_AGAIN:
@@ -245,6 +254,13 @@ final class GameView extends View implements Choreographer.FrameCallback {
             case Ui.B_SOUND:
                 store.sound = !store.sound;
                 changed();
+                break;
+            case Ui.B_VIBE:
+                if (hap.supported()) {
+                    store.vibrate = !store.vibrate;
+                    changed();
+                    if (store.vibrate) hap.confirm(); // 打开时震一下，让人知道这台手机能震
+                }
                 break;
             case Ui.B_HERO:
                 store.hero3d = !store.hero3d;
@@ -345,7 +361,12 @@ final class GameView extends View implements Choreographer.FrameCallback {
             }
             if (n >= 20) acc = 0; // 卡得太厉害就放弃追赶
             alpha = game.phase == Game.OVER ? 1 : (float) (acc / STEP);
-            for (int i = 0; i < game.nEvents; i++) sfx.play(game.events[i]);
+            hap.begin();
+            for (int i = 0; i < game.nEvents; i++) {
+                sfx.play(game.events[i]);
+                hap.add(game.events[i], game.dd.octoTier);
+            }
+            hap.end();
             game.nEvents = 0;
             double d = game.score - shownScore;
             shownScore = Math.abs(d) < 0.5 ? game.score : shownScore + d * (1 - Math.exp(-dt * 16));
@@ -585,35 +606,44 @@ final class GameView extends View implements Choreographer.FrameCallback {
                 steps(C.CLOAK_T + 0.12);
                 break;
             case "blood":
-                // 披上暗红血铠：铠片被吸进来、一团浓墨聚起（墨爆前一刻）
+                // 披上暗红血铠：慢动作里小海星被暗红粉末和铠片裹住、一团浓墨聚起（墨爆前一刻，真实时间约 0.75 秒）
                 fastForward(4);
                 game.debugGive(Entities.I_BLOOD);
-                steps(0.14);
+                steps(0.75);
                 break;
             case "blood-burst":
-                // 墨爆之后：血魔弹出、墨团泼开、墨粉炸成一圈、身边的平台化灰
+                // 墨爆之后：血魔弹出、墨团泼开、墨粉炸成一圈、身边的平台一圈一圈化灰
                 fastForward(4);
                 game.debugGive(Entities.I_BLOOD);
-                steps(0.3);
+                steps(C.BLOOD_INTRO_REAL + 0.2);
                 break;
             case "blood2": {
                 // 血遁中左右摆动：沿途的平台、怪物化作暗红墨粉
                 fastForward(4);
                 game.debugGive(Entities.I_BLOOD);
-                for (int i = 0; i < (int) (1.6 / STEP); i++) game.update(STEP, Math.sin(i * STEP * 3.6));
+                for (int i = 0; i < (int) (2.6 / STEP); i++) game.update(STEP, Math.sin(i * STEP * 3.6));
                 Hero d = game.dd;
                 Entities.Monster m = game.makeMonster(Entities.M_FLYER, d.x - 80, d.y - 260);
                 game.monsters.add(m);
                 Entities.Monster m2 = game.makeMonster(Entities.M_OCTO, d.x + 60, d.y - 330);
                 game.monsters.add(m2);
-                for (int i = 0; i < (int) (0.07 / STEP); i++) game.update(STEP, Math.sin((i + 192) * STEP * 3.6));
+                for (int i = 0; i < (int) (0.09 / STEP); i++) game.update(STEP, Math.sin((i + 312) * STEP * 3.6));
                 game.nEvents = 0;
                 break;
             }
-            case "blood-end":
+            case "blood-out":
+                // 血遁散去的收势：时间和速度一起降下来，烧红的粉末被吸回光遁头，电弧收拢
                 fastForward(4);
                 game.debugGive(Entities.I_BLOOD);
-                steps(C.BLOOD_T + 0.12);
+                while (game.dd.state == Hero.BLOOD && C.BLOOD_T - game.dd.stateT > C.BLOOD_OUT_T * 0.35 && game.phase != Game.OVER) game.update(STEP, 0);
+                game.nEvents = 0;
+                break;
+            case "blood-end":
+                // 雷爆之后：小海星从暗红粉末里聚形弹出，慢动作还没完全恢复
+                fastForward(4);
+                game.debugGive(Entities.I_BLOOD);
+                for (int i = 0; i < (int) (14 / STEP) && game.dd.state == Hero.BLOOD && game.phase != Game.OVER; i++) game.update(STEP, 0);
+                steps(0.3);
                 break;
             case "chest":
             case "curse": {
@@ -624,7 +654,8 @@ final class GameView extends View implements Choreographer.FrameCallback {
                 int sd = 1;
                 for (; sd < 400; sd++) {
                     rng.seed(sd);
-                    if ((rng.next() >= C.CHEST_CURSE_P) == good) break;
+                    double rr = rng.next();
+                    if (good ? rr < C.CHEST_EPIC_P : rr >= C.CHEST_EPIC_P + C.CHEST_PLAIN_P) break;
                 }
                 rng.seed(sd);
                 game.debugGive(Entities.I_CHEST);
@@ -639,8 +670,11 @@ final class GameView extends View implements Choreographer.FrameCallback {
                 fastForward(1.2);
                 break;
             case "octopus":
+            case "octopus1":
+            case "octopus0":
+                // 章鱼之力的三档：octopus = 珊瑚红（最强），octopus1 = 紫，octopus0 = 青绿
                 fastForward(4);
-                game.debugGiveOctopus();
+                game.debugGiveOctopus(s.equals("octopus") ? 2 : s.equals("octopus1") ? 1 : 0);
                 steps(0.45);
                 break;
             case "octo-end":
@@ -719,7 +753,12 @@ final class GameView extends View implements Choreographer.FrameCallback {
                 m.amp = 0;
                 game.monsters.add(m);
                 game.monsters.add(game.makeMonster(Entities.M_FLYER, 255, cy + 110));
-                game.monsters.add(game.makeMonster(Entities.M_OCTO, 155, cy + 150));
+                for (int tier = 0; tier < 3; tier++) {
+                    Entities.Monster om = game.makeMonster(Entities.M_OCTO, 70 + tier * 85, cy + 150 + tier * 12);
+                    om.tier = tier;
+                    om.vx = 0;
+                    game.monsters.add(om);
+                }
                 game.monsters.add(game.makeMonster(Entities.M_UFO, 210, cy + 250));
                 game.holes.add(new Entities.Hole(60, cy + 270, 28));
                 game.dd.x = 120;

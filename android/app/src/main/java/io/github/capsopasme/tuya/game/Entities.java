@@ -62,6 +62,8 @@ public final class Entities {
         public int type;
         public double x, y, w = C.PLAT_W, h = C.PLAT_H, vx, fade, dip, dipV, px;
         public boolean dead;
+        /** 血遁的化灰冲击波还有多少秒到这里（< 0 = 没被波及）；到点整块脱落成墨粉 */
+        public double melt = -1;
         public Item item;
     }
 
@@ -69,12 +71,20 @@ public final class Entities {
         public int kind;
         public double x, y, x0, y0, t, flash, vx, vy, rot, w, h, amp, sp, px, py;
         public int hp;
+        /** 章鱼怪的档位（颜色）：0 青绿 / 1 紫 / 2 珊瑚红，其它怪物为 0 */
+        public int tier;
         public boolean dead;
         public boolean gone; // 已化作墨粉：不再绘制，下一步就回收
+        /** 血遁化灰冲击波还有多少秒到这里（< 0 = 没被波及）；zap = 到点先被一道雷劈中 */
+        public double melt = -1;
+        public boolean zap;
     }
 
     public static final class Hole {
         public double x, y, r, t;
+        /** 血遁化灰冲击波还有多少秒到这里（< 0 = 没被波及）；zap = 到点先被一道雷劈中 */
+        public double melt = -1;
+        public boolean zap;
 
         public Hole(double x, double y, double r) {
             this.x = x;
@@ -87,6 +97,8 @@ public final class Entities {
             this.y = y;
             this.r = r;
             this.t = 0;
+            this.melt = -1;
+            this.zap = false;
         }
     }
 

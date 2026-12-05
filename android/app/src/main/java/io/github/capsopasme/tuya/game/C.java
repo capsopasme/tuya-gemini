@@ -24,10 +24,16 @@ public final class C {
     public static final double PROP_T = 2.7;
     public static final double JET_V = 820;
     public static final double JET_T = 3.6;
-    public static final double OCTO_V = 1150; // 章鱼之力：踩到章鱼怪后继承，飞行约 2500 分（5000px）
-    public static final double OCTO_T = 4.55;
-    public static final double OCTO_VX = 1.2;
-    public static final double OCTO_SHIELD_T = 1.2;
+    // 章鱼怪分三档颜色，踩头顶继承的章鱼之力也分三档：0 = 青绿（最弱，约 800 分）、1 = 紫（中，约 1400 分）、
+    // 2 = 珊瑚红（最强，就是原来的章鱼之力：飞约 2500 分）。越弱飞得越慢、越短，结束后的护盾也越短。
+    public static final int OCTO_TIERS = 3;
+    public static final double[] OCTO_TIER_P = {0.35, 0.35, 0.30}; // 刷出的概率（三档加起来为 1）
+    public static final double[] OCTO_TIER_V = {660, 860, 1150};
+    public static final double[] OCTO_TIER_T = {2.9, 3.6, 4.55};
+    public static final double[] OCTO_TIER_VX = {1.0, 1.1, 1.2};
+    public static final double[] OCTO_TIER_SHIELD = {0.7, 0.95, 1.2};
+    public static final double OCTO_V = OCTO_TIER_V[2]; // 最强一档（珊瑚红）
+    public static final double OCTO_T = OCTO_TIER_T[2];
     public static final double WING_V = 1350; // 飞翼：比喷气背包快六成、飞得更久，一路撞碎怪物，无视黑洞和 UFO
     public static final double WING_T = 5.2;
     public static final double WING_VX = 1.25;
@@ -55,14 +61,28 @@ public final class C {
     public static final double BLOOD_VX = 1.6;
     public static final double BLOOD_ACCEL = 1.4;
     public static final double BLOOD_SHIELD_T = 2.4;
-    public static final double BLOOD_REACH_UP = 190; // 光遁头上方这么远、下方 BLOOD_REACH_DOWN 以内的平台全部化作墨粉
-    public static final double BLOOD_REACH_DOWN = 60;
-    public static final double BLOOD_HOVER = 0.3; // 披甲后先悬停一下（血魔破墨而出），再冲出去
-    public static final double BLOOD_BURST = 0.2; // 铠片聚拢到墨爆的间隔（墨爆那一刻沿途清场）
-    public static final double BLOOD_AHEAD = 1100; // 散去时前方这么远以内的怪物、黑洞被电成粉末
+    public static final double BLOOD_REACH_UP = 120; // 光遁头前方这么远的平台、怪物就被“电”到：冲击波从这里往四周扩散，扩到的地方依次化作墨粉
+    public static final double BLOOD_REACH_DOWN = 80;
+    public static final double BLOOD_WAVE = 1500; // 化灰冲击波的扩散速度（像素/秒）：远处的平台比近处晚一点点化灰，身后拉出一道越来越宽的“V”形
+    public static final double BLOOD_BURST_WAVE = 2200; // 墨爆那一下：整个屏幕从中心往外依次化灰的速度
+    public static final double BLOOD_AHEAD = 1100; // 散去时前方这么远以内的怪物、黑洞被雷劈成粉末
     public static final double BLOOD_SAFE_T = 0.8; // 最后这么多秒不再劈平台（落回来时脚下还有路）
-    // 随机宝箱：打开后随机得到一件史诗级道具，或者生命 -1
-    public static final double CHEST_CURSE_P = 0.3;
+    // 披甲转场（全程慢动作）：披上以后的 BLOOD_BURST 秒（游戏时间）是“聚气”——铠片和墨被吸进来、心跳越来越快，
+    // 整个世界按 BLOOD_SLOW 倍速走（真实时间约 1 秒）；到点墨爆，然后 BLOOD_RELEASE 秒里时间从慢动作渐渐恢复，血魔蹦出来冲出去
+    public static final double BLOOD_SLOW = 0.3;
+    public static final double BLOOD_BURST = 0.3;
+    public static final double BLOOD_INTRO_REAL = BLOOD_BURST / BLOOD_SLOW; // 聚气阶段的真实秒数（震动 / 音效按它对齐）
+    public static final double BLOOD_RELEASE = 0.4;
+    public static final double BLOOD_HOVER = BLOOD_BURST + 0.12; // 披甲后先悬停（聚气 + 墨爆），再冲出去
+    // 散去转场：飞行最后 BLOOD_OUT_T 秒（游戏时间）速度和时间一起降下来，雷爆在慢动作里放，结束后慢动作再持续 BLOOD_OUT_AFTER 真实秒
+    public static final double BLOOD_RAMP = 1.5; // 最后这么多秒速度慢慢降下来
+    public static final double BLOOD_OUT_SLOW = 0.3;
+    public static final double BLOOD_OUT_T = 0.6;
+    public static final double BLOOD_OUT_AFTER = 0.65;
+    // 随机宝箱：打开后三种结果，概率比 4 : 4 : 3 —— 史诗级道具（立刻用上）: 普通道具 : 生命 -1（没有生命可扣就当场毙命）
+    public static final double CHEST_EPIC_P = 4 / 11.0;
+    public static final double CHEST_PLAIN_P = 4 / 11.0;
+    public static final double CHEST_CURSE_P = 3 / 11.0;
     // 倒霉蘑菇：吃到后 DOOM_T 秒内，踩过的平台都会碎掉（一次性），时长和幸运果实一样
     public static final double DOOM_T = 12.5; // 和 LUCK_T 一样
     public static final double REVIVE_V = 1500; // 生命果实复活：从屏幕底下被弹回来的速度

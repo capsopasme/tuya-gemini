@@ -9,6 +9,9 @@ public final class Snd {
             FALL = 16, HOLE = 17, ABDUCT = 18, OVER = 19, CLICK = 20,
             LIFE = 21, REVIVE = 22, LUCK = 23, DRAGON = 24, DRAGONFLAP = 25, FIREBALL = 26, BOOM = 27,
             CLOAK = 28, WHOOSH = 29, OCTOPUS = 30, OCTOJET = 31,
-            BLOOD = 32, ZAP = 33, THUNDER = 34, CHEST = 35, CURSE = 36, DOOM = 37, CRUMBLE = 38;
-    public static final int COUNT = 39;
+            BLOOD = 32, ZAP = 33, THUNDER = 34, CHEST = 35, CURSE = 36, DOOM = 37, CRUMBLE = 38,
+            CHEST_PLAIN = 39, // 宝箱开出普通道具：比史诗宝箱轻一点的“咔哒 + 叮叮”
+            BLOOD_OUT = 40, // 血遁散去的收势：慢动作里一点点蓄起来的电弧嗡鸣（约 1.1 真实秒，到点接雷爆）
+            BLOOD_END = 41; // 血遁散去的雷爆：一记炸雷 + 长长的余震
+    public static final int COUNT = 42;
 }

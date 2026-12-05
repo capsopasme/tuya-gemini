@@ -5,6 +5,7 @@ import android.graphics.LinearGradient;
 import android.graphics.Path;
 import android.graphics.RadialGradient;
 
+import io.github.capsopasme.tuya.game.C;
 import io.github.capsopasme.tuya.game.Game;
 import io.github.capsopasme.tuya.game.Hero;
 
@@ -316,7 +317,10 @@ final class CometArt {
     private void head(int kind, float st, float hx, float hy, float vx, float vy, double now, float fade, float W) {
         float t = (float) now;
         // 披甲转场：血魔从墨里“蹦”出来（先放大过头再回弹），和飞龙变身一个节奏
-        float pop = kind == 1 && st < 0.34f ? Math.max(0.05f, easeOutBack(st / 0.34f)) : 1;
+        // （披甲后的聚气阶段，小海星本体还在，彗星头要等墨爆那一刻才冒出来）
+        float bu = (float) C.BLOOD_BURST;
+        if (kind == 1 && st < bu) return;
+        float pop = kind == 1 && st < bu + 0.3f ? Math.max(0.05f, easeOutBack((st - bu) / 0.3f)) : 1;
         for (int pass = -1; pass <= 1; pass++) {
             float x = hx + pass * W;
             if (x < -44 || x > W + 44) continue;

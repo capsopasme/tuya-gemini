@@ -83,7 +83,10 @@ public final class Scene {
         tmpMon.t = t;
         tmpMon.dead = false;
         tmpMon.flash = 0;
-        Art.monster(p, tmpMon, x, y, x, y - 50);
+        for (int tier = 0; tier < C.OCTO_TIERS; tier++) {
+            tmpMon.tier = tier;
+            Art.monster(p, tmpMon, x, y, x, y - 50);
+        }
         fireball(x, y, 0, -500);
         RadialGradient g = Grad.glow(0xffffff);
         Grad.place(g, x, y, 30, 30);
@@ -94,10 +97,12 @@ public final class Scene {
         Hero h = tmpHero;
         boolean u3 = hero.use3d;
         hero.use3d = false; // 3D 着色器自己的画笔不吃全局透明度，菜单里本来就一直在画，不用预热
-        int[] states = {Hero.WINGS, Hero.DARKWINGS, Hero.DRAGON, Hero.OCTOPUS, Hero.JETPACK, Hero.PROPELLER, Hero.NORMAL};
+        int[] states = {Hero.WINGS, Hero.DARKWINGS, Hero.DRAGON, Hero.OCTOPUS, Hero.OCTOPUS, Hero.OCTOPUS, Hero.JETPACK, Hero.PROPELLER, Hero.NORMAL};
+        int octoSeen = 0;
         for (int st : states) {
             h.fake(x, y, 1, -400, 1, t);
             h.state = st;
+            if (st == Hero.OCTOPUS) h.octoTier = octoSeen++;
             h.stateT = 1;
             h.shield = st == Hero.NORMAL ? 1 : 0;
             h.shieldKind = Hero.SHIELD_OCTO;
@@ -242,7 +247,9 @@ public final class Scene {
     }
 
     void doodler(Hero d, float a) {
-        if (d.state == Hero.GONE || Hero.comet(d.state)) return;
+        // 披上血铠的“聚气”阶段小海星还在（心跳、被粉末裹住），墨爆之后才变成彗星
+        boolean gather = d.state == Hero.BLOOD && d.stateT < C.BLOOD_BURST;
+        if (d.state == Hero.GONE || (Hero.comet(d.state) && !gather)) return;
         float x = ix(d.px, d.x, a), y = ix(d.py, d.y, a);
         heroAt(d, x, y);
         if (d.state != Hero.BLACKHOLE && d.state != Hero.ABDUCTED) {
@@ -458,10 +465,12 @@ public final class Scene {
     }
 
     // ---------- 暗红墨粉 ----------
-    // 一个 Fx 程序化画出 n 粒：先“电白”一下变成暗红剪影，再一粒一粒脱落、打着旋飘散、缩小、淡掉。
+    // 一个 Fx 程序化画出 n 粒：物体先“电白”一下变成焦黑的剪影，再从离光遁头近的一侧开始一片一片崩落；
+    // 碎屑先是原来的颜色、被烧成通红的火星、冷成暗红，被风顺着飞行方向往后吹成一道粉尘，越飘越碎、越淡。
     // 每粒的位置 / 释放时刻 / 颜色都由 (种子, 序号) 的整数哈希算出，不存状态、不分配对象；
-    // 一粒只有一次 drawCircle，外加一张软边墨晕（缓存渐变）。同屏最多 Game.DUST_MAX 团。
-    private static final int[] DUST_RGB = {0x1a0206, 0x2e050c, 0x4a0812, 0x6a0c18, 0x8a1424};
+    // 一粒只有一次 drawCircle（快的再多一条拖线），外加一张软边墨晕（缓存渐变）。同屏最多 Game.DUST_MAX 团。
+    private static final int[] DUST_RGB = {0x12020a, 0x1e030a, 0x2e050e, 0x420812, 0x5a0c1a, 0x701020};
+    private static final int[] DUST_HOT = {0xff7080, 0xf04058, 0xd02840};
 
     private static int ih(int a, int b) {
         int x = a * 0x9E3779B1 + b * 0x85EBCA6B;
@@ -473,26 +482,74 @@ public final class Scene {
         return x;
     }
 
+    private static int mixArgb(int a, int b, float t) {
+        t = clamp(t, 0, 1);
+        int r = (int) (((a >> 16) & 255) * (1 - t) + ((b >> 16) & 255) * t);
+        int g = (int) (((a >> 8) & 255) * (1 - t) + ((b >> 8) & 255) * t);
+        int bl = (int) ((a & 255) * (1 - t) + (b & 255) * t);
+        return 0xff000000 | (r << 16) | (g << 8) | bl;
+    }
+
     void dust(Fx f, float al, float u, float cx, float cy) {
         Pen p = pen;
+        Canvas c = p.c;
         p.ga = 1;
+        boolean rev = f.g > 0; // 反过来：粉末从四周聚拢成形
         // 时间归一到 0.85 秒的标准节奏（寿命短的墨粉整体加快）
-        float age = u * 0.85f;
+        float age = (rev ? 1 - u : u) * 0.85f;
         float w = (float) f.w, h = (float) f.h, spd = (float) f.size;
         int n = f.n, seed = (int) f.ph;
         boolean disc = f.shape == 1;
+        // 冲击波来的方向：从光遁头指向这团粉；没有明确来源（墨爆、聚拢）就从中心往四周
+        float ox = (float) f.a0, oy = (float) f.a1;
+        float dx0 = cx - ox, dy0 = cy - oy;
+        float dl = (float) Math.sqrt(dx0 * dx0 + dy0 * dy0);
+        boolean radial = dl < 12;
+        float ux = radial ? 0 : dx0 / dl, uy = radial ? 0 : dy0 / dl;
+        float half = Math.max(w, h) * 0.5f + 1;
         // 洇开的墨晕
-        float wr = Math.max(w, h) * (0.55f + 0.9f * (float) Math.sqrt(u)) + 8;
+        float wr = half * (0.8f + 0.9f * (float) Math.sqrt(u)) + 10;
         RadialGradient gl = Grad.glow(0x6a0c1a);
         Grad.place(gl, cx, cy, wr, wr);
-        p.circleShader(cx, cy, wr, gl, 0.3f * al * Math.min(1, u / 0.08f + 0.35f));
-        // 刚触发的 0.08 秒：整件物体先电白一下，再变成暗红剪影
-        if (age < 0.08f) {
-            int col = age < 0.03f ? 0xffffe8ec : 0xff4a0812;
-            float k = 1 - age / 0.08f;
-            if (disc) p.circle(cx, cy, w * 0.42f, Pen.rgba(col, 0.45f + 0.5f * k));
-            else p.rr(cx - w * 0.42f, cy - h * 0.42f, w * 0.84f, h * 0.84f, Math.min(w, h) * 0.3f, Pen.rgba(col, 0.45f + 0.5f * k));
+        p.circleShader(cx, cy, wr, gl, (rev ? 0.45f * (1 - al * 0.4f) : 0.3f * al) * Math.min(1, u / 0.08f + 0.35f));
+        // 物体本体：先电白一下，烧成焦黑的剪影，再从近的一侧一片一片崩掉
+        if (!rev && !radial && age < 0.3f) {
+            float front = clamp((age - 0.03f) / 0.22f, 0, 1);
+            if (front < 1) {
+                float charK = clamp((age - 0.015f) / 0.12f, 0, 1);
+                int top = f.col != 0 ? f.col : 0xff6a0c18, bot = f.col2 != 0 ? f.col2 : top;
+                int hot = age < 0.03f ? 0xffffe8ec : 0xffff4060;
+                float heat = age < 0.03f ? 1 : Math.max(0, 1 - (age - 0.03f) / 0.08f);
+                int ct = mixArgb(mixArgb(top, 0xff4a0812, charK), hot, heat * 0.85f);
+                int cb = mixArgb(mixArgb(bot, 0xff2a050c, charK), hot, heat * 0.85f);
+                float bx = cx - w * 0.5f, by = cy - h * 0.5f;
+                c.save();
+                boolean horiz = Math.abs(ux) >= Math.abs(uy);
+                if (horiz) {
+                    if (ux >= 0) c.clipRect(bx + w * front, by - 3, bx + w + 3, by + h + 3);
+                    else c.clipRect(bx - 3, by - 3, bx + w * (1 - front), by + h + 3);
+                } else {
+                    if (uy >= 0) c.clipRect(bx - 3, by + h * front, bx + w + 3, by + h + 3);
+                    else c.clipRect(bx - 3, by - 3, bx + w + 3, by + h * (1 - front));
+                }
+                if (disc) {
+                    p.circle(cx, cy, w * 0.46f, ct);
+                    p.circle(cx, cy + h * 0.1f, w * 0.34f, cb);
+                } else if (f.col == 0) {
+                    p.ovalFill(cx, cy, w * 0.5f, h * 0.5f, cb); // 怪物：圆乎乎的剪影
+                    p.ovalFill(cx, cy - h * 0.12f, w * 0.4f, h * 0.34f, ct);
+                } else {
+                    float rad = Math.min(w, h) * 0.3f;
+                    p.rr(bx, by, w, h, rad, cb);
+                    c.save();
+                    c.clipRect(bx - 3, by - 3, bx + w + 3, by + h * 0.5f);
+                    p.rr(bx, by, w, h, rad, ct);
+                    c.restore();
+                }
+                c.restore();
+            }
         }
+        int body = f.col;
         for (int i = 0; i < n; i++) {
             int hh = ih(seed, i);
             float a = (hh & 255) * (1f / 255), b = ((hh >> 8) & 255) * (1f / 255), c2 = ((hh >> 16) & 255) * (1f / 255), e = ((hh >>> 24) & 255) * (1f / 255);
@@ -505,27 +562,60 @@ public final class Scene {
                 gx = cx + ((i + 0.5f) / n - 0.5f) * w + (a - 0.5f) * 3;
                 gy = cy + (b - 0.5f) * h * 0.9f;
             }
-            float r0 = 1.5f + 2.5f * e;
-            float s = age - (0.02f + 0.28f * c2);
-            int rgb = DUST_RGB[(hh >>> 11) % 5];
+            // 崩落顺序：沿冲击波来的方向，近的一侧先掉（和本体的剥落边缘对齐）
+            float q = radial ? Math.min(1, (float) Math.hypot(gx - cx, gy - cy) / half) : clamp(((gx - cx) * ux + (gy - cy) * uy) / half * 0.5f + 0.5f, 0, 1);
+            float rel = 0.03f + 0.22f * q + 0.05f * c2;
+            float s = age - rel;
+            float r0 = 1.6f + 4.2f * e * e + 1.2f * c2;
             if (s <= 0) {
-                p.circle(gx, gy, r0, Pen.rgba(rgb, 0.95f));
-                continue;
+                if (rev) p.circle(gx, gy, r0 * 0.8f, Pen.rgba(DUST_RGB[(hh >>> 11) % 6], 0.95f));
+                continue; // 还连在本体上（本体已经画了）
             }
-            float k = s * 2f;
+            float k = s / (0.42f + 0.3f * b);
             if (k >= 1) continue;
-            // 往外飘：圆盘朝四周，方块朝上方偏一点的扇面；速度快速衰减，再加一点旋飘和上浮
-            float dir = disc ? (float) Math.atan2(gy - cy, gx - cx) + (a - 0.5f) * 0.6f : -1.5708f + (a - 0.5f) * 2.4f;
-            float sp = (50 + 170 * b) * spd;
-            float dist = sp * (1 - (float) Math.exp(-3.2f * s)) * (1f / 3.2f);
-            float wob = (float) Math.sin(s * 11 + a * 6.2832f) * 5 * k;
-            float px = gx + (float) Math.cos(dir) * dist + wob;
-            float py = gy + (float) Math.sin(dir) * dist - 14 * s;
-            float alpha = (1 - k) * (1 - k);
-            boolean ember = e > 0.88f && k < 0.5f;
-            p.circle(px, py, r0 * (1 - 0.5f * k) * (ember ? 0.8f : 1), Pen.rgba(ember ? 0xc01a30 : rgb, 0.95f * alpha));
+            // 方向：沿冲击波往外 + 随机散开；速度很快被空气吃掉；再被风往后吹（飞行是往上，粉尘就往下落）、打着旋飘
+            float ra = a * TAU;
+            float ex, ey;
+            if (radial) {
+                ex = gx - cx;
+                ey = gy - cy;
+                float el = (float) Math.sqrt(ex * ex + ey * ey) + 0.001f;
+                ex /= el;
+                ey /= el;
+            } else {
+                ex = ux;
+                ey = uy;
+            }
+            float dirx = ex * 0.9f + (float) Math.cos(ra) * 0.7f, diry = ey * 0.9f + (float) Math.sin(ra) * 0.7f;
+            float sp = (70 + 240 * b * b) * spd;
+            float fall = 1 - (float) Math.exp(-3f * s);
+            float dist = sp * fall * (1f / 3f);
+            float wind = (radial ? 60 : 150) * s * s * (0.5f + c2);
+            float px = gx + dirx * dist + (float) Math.sin(s * 9 + a * TAU) * 6 * k;
+            float py = gy + diry * dist + wind;
+            float alpha;
+            int rgb;
+            if (rev) {
+                alpha = clamp((1 - k) * 1.6f, 0, 1);
+                rgb = k < 0.2f ? DUST_HOT[(hh >>> 9) % 3] : DUST_RGB[(hh >>> 11) % 6];
+            } else {
+                alpha = (1 - k) * (1 - k * 0.5f);
+                if (s < 0.05f && body != 0) rgb = (gy < cy ? body : f.col2 != 0 ? f.col2 : body) & 0xffffff;
+                else if (s < 0.07f + 0.07f * c2) rgb = DUST_HOT[(hh >>> 9) % 3];
+                else if (s < 0.16f + 0.1f * a) rgb = 0x8a1424;
+                else rgb = DUST_RGB[(hh >>> 11) % 6];
+                // 刚崩落的快粒子拖一道火星线
+                if (s < 0.14f && c2 > 0.55f) {
+                    float vm = sp * (float) Math.exp(-3f * s);
+                    float vx = dirx * vm, vy = diry * vm + wind * 0.5f;
+                    p.line(px, py, px - vx * 0.045f, py - vy * 0.045f, Pen.rgba(DUST_HOT[(hh >>> 9) % 3], (1 - s / 0.14f) * 0.9f), 1.6f);
+                }
+            }
+            p.circle(px, py, r0 * (1 - 0.55f * k), Pen.rgba(rgb, 0.96f * alpha));
         }
     }
+
+    private static final int[] OCTO_LINE = {0x2ab88c, 0x8a5cd8, 0x2ab8c4};
 
     void speedLines(Hero d, float x, float y) {
         float k = clamp(((float) -d.vy - 650) / 450, 0, 1);
@@ -539,7 +629,7 @@ public final class Scene {
         double t = clock * (dragon ? 2600 : dark ? 2100 : wings ? 1600 : octo ? 1400 : 1100);
         int n = dragon ? 19 : dark ? 13 : wings ? 11 : octo ? 9 : 7;
         float span = dragon ? 15 : wings ? 12 : octo ? 11 : 13 * HeroArt.HS;
-        int col = blood ? 0x6a0c18 : dragon ? 0xff5a1e : cloak ? 0x3a4a8c : dark ? 0x8c46e6 : wings ? 0xc89628 : octo ? 0x2ab8c4 : 0x466e6e;
+        int col = blood ? 0x6a0c18 : dragon ? 0xff5a1e : cloak ? 0x3a4a8c : dark ? 0x8c46e6 : wings ? 0xc89628 : octo ? OCTO_LINE[d.octoTier < 0 ? 0 : d.octoTier > 2 ? 2 : d.octoTier] : 0x466e6e;
         if (dragon) y += 20;
         for (int i = 0; i < n; i++) {
             float lx = x + (i - (n - 1) / 2f) * span + (float) Math.sin(i * 12.9) * 4;
@@ -862,6 +952,34 @@ public final class Scene {
         p.ga = ga0;
     }
 
+    private RadialGradient vigG;
+
+    /** 血遁进场 / 散场的“转场暗角”强度 0..1：聚气时越来越暗，墨爆后散开；散去的收势时再暗下来，雷爆后慢慢褪去 */
+    static float cineK(Game g, Hero d) {
+        float k = 0;
+        if (d.state == Hero.BLOOD) {
+            float st = (float) d.stateT, left = (float) (C.BLOOD_T - d.stateT);
+            if (st < C.BLOOD_BURST) k = st / (float) C.BLOOD_BURST;
+            else if (st < C.BLOOD_BURST + 0.35f) k = 1 - (st - (float) C.BLOOD_BURST) / 0.35f;
+            if (left < C.BLOOD_OUT_T) k = Math.max(k, 0.85f * (1 - Math.max(0, left) / (float) C.BLOOD_OUT_T));
+        } else if (g.slowAfter > 0) k = 0.6f * (float) (g.slowAfter / C.BLOOD_OUT_AFTER);
+        return clamp(k, 0, 1);
+    }
+
+    /** 暗红色的暗角：四周压暗、带一点心跳般的起伏，让转场更有“专场”的感觉 */
+    void vignette(Canvas c, float k) {
+        if (k <= 0.01f) return;
+        Pen p = pen;
+        if (vigG == null) vigG = Grad.radial(0, 0, 1, new int[]{0x00200408, 0x00200408, 0x8c200408, 0xf2100206}, new float[]{0, 0.42f, 0.78f, 1});
+        float cx = (v.x0 + v.x1) / 2, cy = (v.y0 + v.y1) / 2;
+        float R = (float) Math.hypot(v.x1 - v.x0, v.y1 - v.y0) * 0.5f;
+        float beat = 0.88f + 0.12f * (float) Math.sin(clock * 14);
+        Grad.place(vigG, cx, cy, R * (1.05f - 0.3f * k), R * (1.05f - 0.3f * k));
+        p.shade.setShader(vigG);
+        p.shade.setAlpha(Pen.clamp255(k * beat));
+        c.drawRect(v.x0, v.y0, v.x1, v.y1, p.shade);
+    }
+
     private LinearGradient heatL, heatR, heatB, bloodL, bloodR, bloodB;
 
     /** 飞龙时屏幕两侧和底部烧起来的热浪边；血遁时换成暗红色、随雷光一明一暗地跳 */
@@ -989,7 +1107,7 @@ public final class Scene {
         p.ga = 1;
         speedLines(d, ix(d.px, d.x, a), ix(d.py, d.y, a));
         // 暗夜斗篷：水墨彗星的尾迹和彗星头（结束后尾迹原地淡掉）
-        double now = g.t - (1 - a) * (1.0 / 120);
+        double now = g.t - (1 - a) * g.lastDt;
         if (CometArt.visible(g, d, now)) {
             boolean act = Hero.comet(d.state);
             comet.draw(g, g.cometKind, act, act ? (float) d.stateT : 99f, ix(d.px, d.x, a), ix(d.py, d.y, a) - (float) C.CENTER, (float) d.vx, (float) d.vy, now, v.W, top, bot);
@@ -1000,6 +1118,7 @@ public final class Scene {
         if (g.combo > 0 && (d.state == Hero.BLOOD || g.comboT < 1.6)) combo(c, g, d.state == Hero.BLOOD, frozen ? 0 : sh);
         if (d.state == Hero.DRAGON) heat(c, (float) d.stateT, (float) (C.DRAGON_T - d.stateT), false);
         else if (d.state == Hero.BLOOD) heat(c, (float) d.stateT, (float) (C.BLOOD_T - d.stateT), true);
+        vignette(c, cineK(g, d));
         if (!frozen && g.flash > 0.004) p.rectFill(v.x0, v.y0, v.x1 - v.x0, v.y1 - v.y0, Pen.rgba(g.flashCol, clamp((float) g.flash, 0, 1)));
         letterbox(c);
         hud(c, shownScore, g);

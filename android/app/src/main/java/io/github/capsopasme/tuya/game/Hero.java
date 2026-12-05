@@ -29,12 +29,16 @@ public final class Hero {
     public double stateT, bounceT, shootT = 99, shootCd, aim = -Math.PI / 2;
     public double belly, bellyV, b2, b2V; // 肚子 / 肚皮两层弹簧
     public double look, armPose, stretch, spin, scale = 1;
+    /** 血遁散去后小海星从墨粉里重新“聚形”弹出来的剩余秒数（画面用，> 0 时小海星从小弹回正常大小） */
+    public double appear;
     public double shield;
     public int shieldKind;
     public double lean, leanV, leanAir = 1, roll, rollV;
     public int spinDir = 1;
     public double axis, glide, glideK, fallK;
     public int glideCol = GL_GOLD;
+    /** 章鱼之力的档位（0 青绿 / 1 紫 / 2 珊瑚红），决定速度、时长和颜色 */
+    public int octoTier = 2;
     public double sx, sy, tx, ty, t;
 
     public void reset() {
@@ -45,7 +49,7 @@ public final class Hero {
         shootT = 99;
         aim = -Math.PI / 2;
         belly = bellyV = b2 = b2V = 0;
-        look = armPose = stretch = spin = 0;
+        look = armPose = stretch = spin = appear = 0;
         scale = 1;
         shield = 0;
         shieldKind = 0;
@@ -54,6 +58,7 @@ public final class Hero {
         spinDir = 1;
         axis = glide = glideK = fallK = 0;
         glideCol = GL_GOLD;
+        octoTier = 2;
         sx = sy = tx = ty = t = 0;
     }
 
@@ -61,10 +66,10 @@ public final class Hero {
         x = o.x; y = o.y; prevY = o.prevY; vx = o.vx; vy = o.vy; px = o.px; py = o.py;
         facing = o.facing; state = o.state; stateT = o.stateT; bounceT = o.bounceT; shootT = o.shootT;
         shootCd = o.shootCd; aim = o.aim; belly = o.belly; bellyV = o.bellyV; b2 = o.b2; b2V = o.b2V;
-        look = o.look; armPose = o.armPose; stretch = o.stretch; spin = o.spin; scale = o.scale;
+        look = o.look; armPose = o.armPose; stretch = o.stretch; spin = o.spin; scale = o.scale; appear = o.appear;
         shield = o.shield; shieldKind = o.shieldKind; lean = o.lean; leanV = o.leanV; leanAir = o.leanAir;
         roll = o.roll; rollV = o.rollV; spinDir = o.spinDir; axis = o.axis; glide = o.glide;
-        glideK = o.glideK; fallK = o.fallK; glideCol = o.glideCol; sx = o.sx; sy = o.sy; tx = o.tx; ty = o.ty; t = o.t;
+        glideK = o.glideK; fallK = o.fallK; glideCol = o.glideCol; octoTier = o.octoTier; sx = o.sx; sy = o.sy; tx = o.tx; ty = o.ty; t = o.t;
     }
 
     /** 菜单里用的假小海星：没有物理，用落地后的衰减余弦模拟肚子的 duang duang */

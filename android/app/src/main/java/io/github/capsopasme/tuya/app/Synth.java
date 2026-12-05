@@ -124,6 +124,200 @@ final class Synth {
         }
     }
 
+    // ---------- 细腻一点的乐器（史诗道具、宝箱、奖励类音效用） ----------
+    // 铃音的泛音表：{频率比, 相对音量, 衰减快慢（越大衰减越快）}
+    private static final double[][] BELL_CELESTA = {{1, 1, 1}, {2, 0.32, 1.8}, {3.01, 0.14, 2.6}, {4.2, 0.06, 3.6}}; // 钢片琴 / 八音盒：干净、甜
+    private static final double[][] BELL_GLOCK = {{1, 1, 1}, {2.76, 0.4, 1.6}, {5.4, 0.12, 2.8}, {8.93, 0.04, 4.5}}; // 钟琴：亮、带金属感
+    private static final double[][] BELL_DARK = {{0.5, 0.55, 0.45}, {1, 1, 0.7}, {1.183, 0.7, 0.9}, {1.506, 0.42, 1.2}, {2, 0.5, 1.5}, {2.514, 0.26, 2}, {3.011, 0.16, 2.6}}; // 暗色的大钟：小三度、低沉的嗡鸣
+    private static final double[][] BELL_MARIMBA = {{1, 1, 1}, {3.93, 0.32, 3.2}, {9.9, 0.1, 6}}; // 木琴 / 马林巴：圆、短
+
+    /** 铃音：几条泛音各自衰减（高的衰减更快），3 毫秒软起音，不会有“嘀”一下的硬边 */
+    private void bell(double[][] parts, double f, double dur, double vol, double delay) {
+        double end = delay + dur + 0.05;
+        ensure(end);
+        int i0 = (int) Math.round(delay * SR), i1 = (int) Math.ceil(end * SR);
+        for (double[] pt : parts) {
+            double fp = f * pt[0];
+            if (fp > SR * 0.45) continue;
+            double a = vol * pt[1];
+            double tau = dur * 0.3 / pt[2];
+            double w = 2 * Math.PI * fp / SR;
+            double rot = Math.cos(w), sn = Math.sin(w);
+            // 递推正弦（复数旋转），比每个采样调 Math.sin 快
+            double cr = 1, ci = 0, decay = Math.exp(-1 / (tau * SR));
+            double amp = 1;
+            for (int i = i0; i < i1; i++) {
+                double t = (double) (i - i0) / SR;
+                double att = t < 0.003 ? t / 0.003 : 1;
+                double rel = t > dur ? Math.max(0, 1 - (t - dur) / 0.05) : 1;
+                buf[i] += (float) (ci * a * amp * att * rel);
+                double nr = cr * rot - ci * sn;
+                ci = cr * sn + ci * rot;
+                cr = nr;
+                amp *= decay;
+            }
+        }
+    }
+
+    private void bell(double f, double dur, double vol, double delay) {
+        bell(BELL_CELESTA, f, dur, vol, delay);
+    }
+
+    /** 拨弦（Karplus-Strong）：古琴 / 竖琴那种自然的拨弦衰减；bright 越大越亮。带一阶全通做分数延迟，音高准 */
+    private void pluck(double f, double dur, double vol, double delay, double bright) {
+        double end = delay + dur + 0.05;
+        ensure(end);
+        double total = SR / f;
+        int n = (int) Math.floor(total - 1.0);
+        double d = total - 0.5 - n; // 平均滤波器带 0.5 个采样的延迟，剩下的交给全通
+        double c = (1 - d) / (1 + d);
+        float[] ring = new float[n + 2];
+        // 初始激励：噪声过一个一阶低通（bright 小 = 更闷）
+        double lp = 0;
+        for (int i = 0; i < ring.length; i++) {
+            lp += (noise[(i * 7 + (int) (f * 13)) % noise.length] - lp) * (0.25 + 0.7 * bright);
+            ring[i] = (float) lp;
+        }
+        double rho = Math.min(0.9995, Math.pow(0.001, 1.0 / (Math.max(0.05, dur) * f)));
+        int i0 = (int) Math.round(delay * SR), i1 = (int) Math.ceil(end * SR);
+        int pos = 0;
+        double apX = 0, apY = 0;
+        for (int i = i0; i < i1; i++) {
+            int nx = pos + 1 == ring.length ? 0 : pos + 1;
+            double v = 0.5 * (ring[pos] + ring[nx]) * rho;
+            double y = c * v + apX - c * apY;
+            apX = v;
+            apY = y;
+            ring[pos] = (float) y;
+            pos = nx;
+            double t = (double) (i - i0) / SR;
+            double att = t < 0.002 ? t / 0.002 : 1;
+            buf[i] += (float) (y * vol * att * 3.2);
+        }
+    }
+
+    /** 铜管 / 号角：前几次谐波叠起来，软起音、慢释放，比锯齿波圆润得多 */
+    private void brass(double f, double dur, double vol, double delay) {
+        double end = delay + dur + 0.12;
+        ensure(end);
+        int i0 = (int) Math.round(delay * SR), i1 = (int) Math.ceil(end * SR);
+        double[] amp = {1, 0.62, 0.44, 0.3, 0.16, 0.08};
+        for (int h = 0; h < amp.length; h++) {
+            double fp = f * (h + 1);
+            if (fp > SR * 0.4) break;
+            double w = 2 * Math.PI * fp / SR;
+            double ph = 0;
+            for (int i = i0; i < i1; i++) {
+                double t = (double) (i - i0) / SR;
+                // 亮度随起音一点点打开：高次谐波晚一点出现
+                double open = Math.min(1, t / (0.05 + 0.03 * h));
+                double att = Math.min(1, t / 0.045);
+                double rel = t > dur ? Math.max(0, 1 - (t - dur) / 0.12) : 1;
+                double sus = 1 - 0.35 * Math.min(1, t / Math.max(0.1, dur));
+                buf[i] += (float) (Math.sin(ph) * vol * amp[h] * open * att * rel * sus);
+                ph += w;
+            }
+        }
+    }
+
+    /** 垫底的暖色和弦：三条略微走音的正弦叠在一起（自带合唱感），慢起音、慢释放 */
+    private void pad(double f, double dur, double vol, double delay, double att) {
+        double end = delay + dur + 0.2;
+        ensure(end);
+        int i0 = (int) Math.round(delay * SR), i1 = (int) Math.ceil(end * SR);
+        double[] det = {1, 1.0035, 0.9965};
+        double[] ph = {0, 1.3, 2.9};
+        double rel = Math.max(0.15, dur * 0.45);
+        for (int i = i0; i < i1; i++) {
+            double t = (double) (i - i0) / SR;
+            double g = t < att ? Math.sin(t / att * Math.PI / 2) : 1;
+            if (t > dur - rel) g *= Math.max(0, Math.pow(1 - Math.min(1, (t - (dur - rel)) / (rel + 0.2)), 2));
+            double v = 0;
+            for (int k = 0; k < 3; k++) {
+                ph[k] += 2 * Math.PI * f * det[k] / SR;
+                v += Math.sin(ph[k]);
+            }
+            v += 0.25 * Math.sin(ph[0] * 2);
+            buf[i] += (float) (v * vol * g * 0.4);
+        }
+    }
+
+    /** 噪声扫频：噪声过一个中心频率从 f0 滑到 f1 的带通（状态变量滤波器），起音 / 衰减是一条光滑的钟形曲线——风、气流、嗡鸣 */
+    private void swell(double dur, double vol, double f0, double f1, double delay, double peak, double q) {
+        double end = delay + dur + 0.03;
+        ensure(end);
+        int i0 = (int) Math.round(delay * SR), i1 = (int) Math.ceil(end * SR);
+        double low = 0, band = 0;
+        for (int i = i0; i < i1; i++) {
+            double t = (double) (i - i0) / SR;
+            double u = Math.min(1, t / dur);
+            double fc = f0 * Math.pow(f1 / f0, u);
+            double f = 2 * Math.sin(Math.PI * Math.min(0.45, fc / SR));
+            double x = noise[(i - i0) % noise.length];
+            double high = x - low - band / q;
+            band += f * high;
+            low += f * band;
+            double env = u < peak ? Math.sin(u / peak * Math.PI / 2) : Math.cos((u - peak) / (1 - peak) * Math.PI / 2);
+            buf[i] += (float) (band * vol * env * env);
+        }
+    }
+
+    /** FM 低吼：正弦被另一个低频正弦调频，得到咆哮的粗糙感，但没有锯齿波的混叠刺耳 */
+    private void growl(double f0, double f1, double dur, double vol, double delay, double modHz, double beta) {
+        double end = delay + dur + 0.05;
+        ensure(end);
+        int i0 = (int) Math.round(delay * SR), i1 = (int) Math.ceil(end * SR);
+        double ph = 0;
+        for (int i = i0; i < i1; i++) {
+            double t = (double) (i - i0) / SR;
+            double f = t < dur ? expRamp(f0, f1, t / dur) : f1;
+            double g = t < 0.03 ? t / 0.03 : t < dur ? Math.pow(1 - (t - 0.03) / (dur - 0.03), 1.4) : 0;
+            buf[i] += (float) (Math.sin(ph + beta * Math.sin(2 * Math.PI * modHz * t)) * vol * g);
+            ph += 2 * Math.PI * f / SR;
+        }
+    }
+
+    /** 混响（施罗德：四条梳状滤波 + 两条全通），mix = 湿声比例，rt60 = 衰减到 -60dB 的秒数；尾巴会把缓冲区延长 */
+    private void reverb(double mix, double rt60) {
+        int len = buf.length;
+        int tail = (int) (Math.min(rt60, 2.2) * SR * 0.75);
+        float[] in = java.util.Arrays.copyOf(buf, len + tail);
+        float[] wet = new float[len + tail];
+        double[] ms = {29.7, 37.1, 41.1, 43.7};
+        for (double m : ms) {
+            int d = (int) (m * 0.001 * SR);
+            double g = Math.pow(10, -3 * m * 0.001 / rt60);
+            float[] y = new float[len + tail];
+            double damp = 0;
+            for (int i = 0; i < y.length; i++) {
+                double fb = i >= d ? y[i - d] : 0;
+                damp += (fb - damp) * 0.42; // 回路里的高频衰减得更快，尾巴越来越暗，像真的房间
+                y[i] = (float) (in[i] + damp * g);
+                wet[i] += y[i] * 0.25f;
+            }
+        }
+        int[] ap = {(int) (5.0 * 0.001 * SR), (int) (1.7 * 0.001 * SR)};
+        for (int d : ap) {
+            float[] y = new float[wet.length];
+            for (int i = 0; i < y.length; i++) {
+                double x = wet[i];
+                double xd = i >= d ? wet[i - d] : 0, yd = i >= d ? y[i - d] : 0;
+                y[i] = (float) (-0.5 * x + xd + 0.5 * yd);
+            }
+            wet = y;
+        }
+        float[] out = new float[len + tail];
+        for (int i = 0; i < out.length; i++) out[i] = (float) (in[i] * (1 - mix * 0.5) + wet[i] * mix * 1.6);
+        buf = out;
+    }
+
+    /** 开头结尾各一小段淡入淡出，避免 WAV 首尾“啪”一声 */
+    private void edges(double fadeIn, double fadeOut) {
+        int a = (int) (fadeIn * SR), b = (int) (fadeOut * SR);
+        for (int i = 0; i < a && i < buf.length; i++) buf[i] *= (float) i / a;
+        for (int i = 0; i < b && i < buf.length; i++) buf[buf.length - 1 - i] *= (float) i / b;
+    }
+
     /** 合成一个音效，返回 16 位 PCM */
     short[] render(int id) {
         buf = new float[SR / 2];
@@ -170,41 +364,45 @@ final class Synth {
                 tone(SAW, 90, 70, 0.16, 0.05, 0);
                 break;
             case Snd.WINGS: {
-                // 一串往上走的亮晶晶琶音 + 一声低沉的“呼”
-                double[] notes = {523, 659, 784, 1047, 1319};
-                for (int i = 0; i < notes.length; i++) {
-                    tone(TRIANGLE, notes[i], notes[i], 0.16, 0.2, i * 0.055);
-                    tone(SINE, notes[i] * 2, notes[i] * 2, 0.12, 0.05, i * 0.055 + 0.02);
-                }
-                tone(SINE, 110, 330, 0.5, 0.25, 0);
-                noise(0.35, 0.18, 1200, 0);
+                // 金色的光：一阵轻风往上卷 -> 钢片琴的大调琶音一级一级往上走 -> 暖色的 C 大和弦托住尾音
+                swell(0.5, 0.2, 500, 3000, 0, 0.55, 1.2);
+                tone(SINE, 196, 520, 0.4, 0.1, 0.02);
+                double[] notes = {523.25, 659.25, 783.99, 1046.5, 1318.51, 1567.98};
+                for (int i = 0; i < notes.length; i++) bell(BELL_CELESTA, notes[i], i == notes.length - 1 ? 1.1 : 0.7, 0.2 + 0.03 * i, 0.08 + i * 0.06);
+                bell(BELL_GLOCK, 2093, 0.9, 0.05, 0.4);
+                double[] chord = {261.63, 329.63, 392, 523.25};
+                for (double f : chord) pad(f, 1.2, 0.1, 0.16, 0.15);
+                reverb(0.3, 1.3);
+                edges(0.002, 0.08);
                 break;
             }
             case Snd.DARKWINGS: {
-                // 先“吸”一口气，再一声低沉的爆响，接一串冷色调的和声小调琶音
-                tone(SINE, 1500, 160, 0.16, 0.12, 0);
-                noise(0.15, 0.1, 3200, 0);
-                tone(SINE, 62, 38, 0.8, 0.45, 0.15);
-                tone(SAW, 124, 62, 0.45, 0.07, 0.15);
-                noise(0.45, 0.26, 800, 0.15);
-                double[] notes = {440, 523, 659, 831, 988, 1319};
-                for (int i = 0; i < notes.length; i++) {
-                    tone(TRIANGLE, notes[i], notes[i], 0.2, 0.17, 0.2 + i * 0.05);
-                    tone(SINE, notes[i] * 1.5, notes[i] * 1.5, 0.16, 0.05, 0.22 + i * 0.05);
-                }
+                // 先“吸”一口气，再一声低沉的爆响（暗色的大钟压底），接一串冷色调的 A 小调（带大七度）琶音，暗紫的和弦拖着尾巴
+                tone(SINE, 1500, 160, 0.16, 0.1, 0);
+                swell(0.3, 0.12, 2800, 300, 0, 0.3, 1.0);
+                tone(SINE, 62, 36, 0.9, 0.4, 0.15);
+                noise(0.4, 0.18, 700, 0.15);
+                bell(BELL_DARK, 110, 1.4, 0.14, 0.15);
+                double[] notes = {440, 523.25, 659.25, 830.61, 987.77, 1318.51};
+                for (int i = 0; i < notes.length; i++) bell(BELL_GLOCK, notes[i], 0.9, 0.12, 0.2 + i * 0.055);
+                double[] chord = {110, 164.81, 220, 261.63};
+                for (double f : chord) pad(f, 1.3, 0.09, 0.18, 0.2);
+                reverb(0.32, 1.7);
+                edges(0.002, 0.08);
                 break;
             }
             case Snd.CLOAK: {
-                // 一声低沉的钟 + 一阵往上卷的风，接五声音阶的拨弦（像古琴泛音）往上走
-                tone(SINE, 98, 92, 1.1, 0.32, 0);
-                tone(SINE, 196, 190, 0.8, 0.12, 0);
-                noise(0.55, 0.16, 900, 0);
-                tone(SINE, 300, 1400, 0.45, 0.06, 0.05);
-                double[] notes = {587, 659, 784, 880, 1175, 1319};
-                for (int i = 0; i < notes.length; i++) {
-                    tone(TRIANGLE, notes[i], notes[i] * 0.995, 0.32, 0.16, 0.12 + i * 0.07);
-                    tone(SINE, notes[i] * 2, notes[i] * 2, 0.25, 0.05, 0.13 + i * 0.07);
-                }
+                // 一声深沉的大钟 + 一阵往上卷的风，接 D 宫五声音阶的古琴拨弦（真的拨弦衰减）往上走，最后一粒高处的泛音
+                bell(BELL_DARK, 98, 1.6, 0.2, 0);
+                swell(0.7, 0.14, 250, 1000, 0, 0.5, 1.0);
+                double[] notes = {293.66, 329.63, 392, 440, 587.33, 659.25};
+                for (int i = 0; i < notes.length; i++) pluck(notes[i], 1.0, 0.2, 0.14 + i * 0.08, 0.55);
+                bell(BELL_CELESTA, 1174.66, 1.0, 0.07, 0.66);
+                bell(BELL_CELESTA, 1760, 1.0, 0.04, 0.74);
+                pad(146.83, 1.3, 0.07, 0.1, 0.25);
+                pad(220, 1.3, 0.05, 0.1, 0.25);
+                reverb(0.3, 1.9);
+                edges(0.002, 0.1);
                 break;
             }
             case Snd.WHOOSH:
@@ -213,15 +411,14 @@ final class Synth {
                 tone(SINE, 140, 90, 0.25, 0.04, 0);
                 break;
             case Snd.OCTOPUS: {
-                // 踩到章鱼怪继承章鱼之力：水泡啵一声 + 向上冲的水流喷射 + 清亮水琴琶音
-                tone(SINE, 260, 720, 0.14, 0.26, 0);
-                tone(SINE, 140, 420, 0.42, 0.22, 0.03);
-                noise(0.32, 0.18, 1500, 0.04);
-                double[] notes = {587, 740, 880, 1175, 1480};
-                for (int i = 0; i < notes.length; i++) {
-                    tone(SINE, notes[i], notes[i] * 1.03, 0.15, 0.18, 0.04 + i * 0.045);
-                    tone(TRIANGLE, notes[i] * 1.5, notes[i] * 1.5, 0.1, 0.05, 0.055 + i * 0.045);
-                }
+                // 踩到章鱼怪继承章鱼之力：水泡啵一声 + 向上冲的水流 + 木琴一样圆润的水滴琶音
+                tone(SINE, 260, 720, 0.14, 0.24, 0);
+                swell(0.4, 0.14, 700, 2400, 0.03, 0.5, 1.4);
+                double[] notes = {587.33, 739.99, 880, 1174.66, 1479.98};
+                for (int i = 0; i < notes.length; i++) bell(BELL_MARIMBA, notes[i], 0.5, 0.3, 0.05 + i * 0.05);
+                bell(BELL_CELESTA, 1760, 0.7, 0.05, 0.3);
+                reverb(0.2, 0.9);
+                edges(0.002, 0.06);
                 break;
             }
             case Snd.OCTOJET:
@@ -259,55 +456,51 @@ final class Synth {
                 tone(TRIANGLE, 262, 262, 0.32, 0.22, 0.36);
                 break;
             case Snd.LIFE: {
-                // 叮叮叮往上跳的大三和弦 + 一声软软的“啵”
-                double[] notes = {784, 988, 1175, 1568};
-                for (int i = 0; i < notes.length; i++) {
-                    tone(TRIANGLE, notes[i], notes[i], 0.18, 0.2, i * 0.06);
-                    tone(SINE, notes[i] * 2, notes[i] * 2, 0.12, 0.05, i * 0.06 + 0.01);
-                }
-                tone(SINE, 300, 600, 0.12, 0.2, 0);
+                // 叮叮叮往上跳的大三和弦（钢片琴）+ 一声软软的“啵”
+                double[] notes = {783.99, 987.77, 1174.66, 1567.98};
+                for (int i = 0; i < notes.length; i++) bell(BELL_CELESTA, notes[i], 0.55, 0.22, i * 0.06);
+                tone(SINE, 300, 600, 0.12, 0.18, 0);
+                reverb(0.2, 0.8);
+                edges(0.002, 0.05);
                 break;
             }
             case Snd.REVIVE: {
-                // 往上扫的光 + 一个明亮的长和弦，带一点闪闪的噪声
-                tone(SINE, 180, 900, 0.6, 0.3, 0);
-                tone(TRIANGLE, 360, 1800, 0.45, 0.06, 0);
-                noise(0.5, 0.12, 6000, 0.05);
-                double[] chord = {523, 659, 784, 1047};
+                // 往上扫的光 + 一个明亮的长和弦（钟琴 + 暖垫），闪闪的高频
+                tone(SINE, 180, 900, 0.6, 0.25, 0);
+                swell(0.55, 0.1, 3000, 8000, 0.05, 0.4, 2);
+                double[] chord = {523.25, 659.25, 783.99, 1046.5};
                 for (int i = 0; i < chord.length; i++) {
-                    tone(TRIANGLE, chord[i], chord[i], 0.7, 0.14, 0.18 + i * 0.03);
-                    tone(SINE, chord[i] * 2, chord[i] * 2, 0.5, 0.04, 0.2 + i * 0.03);
+                    bell(BELL_CELESTA, chord[i], 1.0, 0.18, 0.18 + i * 0.03);
+                    pad(chord[i] * 0.5, 1.0, 0.07, 0.18 + i * 0.03, 0.12);
                 }
+                reverb(0.3, 1.4);
+                edges(0.002, 0.08);
                 break;
             }
             case Snd.LUCK: {
-                // 五声音阶的一串亮晶晶快速琶音
-                double[] notes = {1047, 1175, 1319, 1568, 1760, 2093, 2349};
-                for (int i = 0; i < notes.length; i++) {
-                    tone(TRIANGLE, notes[i], notes[i], 0.14, 0.15, i * 0.04);
-                    tone(SINE, notes[i] * 1.5, notes[i] * 1.5, 0.1, 0.04, i * 0.04 + 0.02);
-                }
-                noise(0.3, 0.06, 8000, 0);
+                // 五声音阶的一串亮晶晶快速琶音（钢片琴）
+                double[] notes = {1046.5, 1174.66, 1318.51, 1567.98, 1760, 2093, 2349.32};
+                for (int i = 0; i < notes.length; i++) bell(BELL_CELESTA, notes[i], 0.45, 0.14, i * 0.04);
+                swell(0.3, 0.04, 6500, 9000, 0, 0.4, 2);
+                reverb(0.25, 0.9);
+                edges(0.002, 0.05);
                 break;
             }
             case Snd.DRAGON: {
-                // 玻璃碎 -> 一口吸气 -> 低沉的龙吼（锯齿 + 方波 + 噪声 + 超低音）-> 一段铜管味的号角
-                noise(0.12, 0.25, 7000, 0);
-                tone(TRIANGLE, 2400, 1800, 0.08, 0.06, 0);
-                tone(SINE, 1600, 140, 0.2, 0.12, 0.02);
-                tone(SAW, 190, 58, 1.0, 0.16, 0.2);
-                tone(SAW, 196, 61, 0.9, 0.08, 0.21);
-                tone(SQUARE, 95, 42, 0.85, 0.07, 0.2);
-                tone(SINE, 60, 32, 1.1, 0.5, 0.2);
-                noise(0.9, 0.38, 650, 0.2);
-                noise(0.5, 0.18, 2200, 0.22);
-                double[] horn = {262, 392, 523, 784};
-                for (int i = 0; i < horn.length; i++) {
-                    double dl = 0.5 + i * 0.12;
-                    tone(SAW, horn[i], horn[i], 0.32, 0.055, dl);
-                    tone(TRIANGLE, horn[i], horn[i], 0.32, 0.12, dl);
-                    tone(SQUARE, horn[i] * 0.5, horn[i] * 0.5, 0.28, 0.025, dl);
-                }
+                // 玻璃碎 -> 一口吸气 -> 低沉的龙吼（FM 咆哮 + 超低音 + 噪声）-> 圆润的铜管号角，一个大三和弦收尾
+                noise(0.1, 0.14, 6000, 0);
+                tone(SINE, 1600, 140, 0.2, 0.1, 0.02);
+                growl(120, 50, 1.0, 0.28, 0.2, 31, 3.2);
+                tone(SINE, 60, 32, 1.1, 0.45, 0.2);
+                noise(0.9, 0.34, 600, 0.2);
+                noise(0.45, 0.12, 2200, 0.22);
+                bell(BELL_DARK, 65.41, 1.4, 0.16, 0.2);
+                double[] horn = {261.63, 392, 523.25, 783.99};
+                for (int i = 0; i < horn.length; i++) brass(horn[i], 0.38, 0.1, 0.5 + i * 0.12);
+                double[] chord = {261.63, 329.63, 392, 523.25};
+                for (double f : chord) brass(f, 0.7, 0.05, 0.98);
+                reverb(0.26, 1.5);
+                edges(0.002, 0.1);
                 break;
             }
             case Snd.DRAGONFLAP:
@@ -325,20 +518,63 @@ final class Synth {
                 tone(SQUARE, 170, 48, 0.25, 0.06, 0);
                 break;
             case Snd.BLOOD: {
-                // 披上血铠：一声吸气 -> 炸雷（高频噼啪 + 低频滚雷）-> 一道下行的暗红和声（小调 + 三全音）
-                tone(SINE, 1800, 200, 0.16, 0.12, 0);
-                noise(0.14, 0.12, 4000, 0);
-                noise(0.09, 0.5, 9000, 0.16);
-                tone(SQUARE, 1400, 120, 0.12, 0.08, 0.16);
-                tone(SINE, 70, 30, 1.2, 0.55, 0.16);
-                noise(1.0, 0.36, 420, 0.18);
-                noise(0.6, 0.2, 1600, 0.2);
-                tone(SAW, 147, 73, 0.9, 0.09, 0.2);
-                double[] notes = {587, 554, 440, 415, 294};
-                for (int i = 0; i < notes.length; i++) {
-                    tone(SAW, notes[i], notes[i], 0.24, 0.05, 0.3 + i * 0.07);
-                    tone(TRIANGLE, notes[i], notes[i] * 0.99, 0.28, 0.13, 0.3 + i * 0.07);
+                // 披上血铠（慢动作的聚气约 1 秒）：低频嗡鸣越拉越高，三记心跳（和画面、震动对齐）+ 最后两下急促的，
+                // 1 秒整墨爆：高频噼啪 + 低频滚雷 + 暗色大钟，再一道下行的暗红和声
+                pad(55, 1.05, 0.15, 0, 0.95);
+                pad(82.41, 1.05, 0.1, 0.05, 0.95);
+                pad(110, 1.05, 0.06, 0.1, 0.95); // 手机喇叭放不出太低的音，再叠一层高八度的嗡鸣
+                swell(1.0, 0.2, 150, 1400, 0, 0.9, 1.4);
+                swell(0.85, 0.08, 2000, 5200, 0.2, 0.9, 2);
+                double[] beats = {0.08, 0.42, 0.75, 0.9, 0.96};
+                for (int i = 0; i < beats.length; i++) {
+                    double v = 0.4 + 0.08 * i;
+                    tone(SINE, 75, 38, 0.2, v, beats[i]);
+                    tone(SINE, 150, 70, 0.12, v * 0.5, beats[i]); // 小喇叭听得见的“咚”
+                    noise(0.07, v * 0.45, 320, beats[i]);
+                    if (i < 3) {
+                        tone(SINE, 90, 45, 0.15, v * 0.55, beats[i] + 0.17);
+                        noise(0.05, v * 0.25, 300, beats[i] + 0.17);
+                    }
                 }
+                noise(0.09, 0.5, 9000, 1.0);
+                tone(SQUARE, 1400, 120, 0.12, 0.05, 1.0);
+                tone(SINE, 70, 30, 1.3, 0.6, 1.0);
+                noise(1.0, 0.32, 420, 1.0);
+                noise(0.6, 0.18, 1600, 1.02);
+                bell(BELL_DARK, 98, 1.8, 0.22, 1.0);
+                double[] notes = {587.33, 554.37, 440, 415.3, 293.66};
+                for (int i = 0; i < notes.length; i++) bell(BELL_DARK, notes[i], 0.6, 0.1, 1.08 + i * 0.09);
+                reverb(0.28, 2.0);
+                edges(0.002, 0.1);
+                break;
+            }
+            case Snd.BLOOD_OUT: {
+                // 血遁散去的收势（慢动作约 1.1 秒）：气流和低频嗡鸣一点点蓄起来，电弧的噼啪越来越密
+                swell(1.1, 0.16, 200, 2600, 0, 0.92, 1.3);
+                pad(65.41, 1.15, 0.14, 0, 1.0);
+                pad(98, 1.15, 0.08, 0.05, 1.0);
+                for (int i = 0; i < 18; i++) {
+                    double u = i / 17.0;
+                    double t = 0.1 + 0.98 * (1 - Math.pow(1 - u, 1.7));
+                    noise(0.025, 0.1 + 0.18 * u, 6500, t);
+                    tone(SINE, 1500 + 900 * u, 600, 0.03, 0.03 + 0.04 * u, t);
+                }
+                reverb(0.2, 1.0);
+                edges(0.002, 0.06);
+                break;
+            }
+            case Snd.BLOOD_END: {
+                // 血遁散去的雷爆：一记炸雷 + 暗色大钟 + 长长的滚雷余震，然后小海星重新现身的几声清亮的铃
+                noise(0.09, 0.5, 9000, 0);
+                tone(SQUARE, 1400, 100, 0.12, 0.05, 0);
+                tone(SINE, 66, 28, 1.4, 0.62, 0);
+                noise(1.1, 0.32, 400, 0.02);
+                noise(0.6, 0.18, 1500, 0.03);
+                bell(BELL_DARK, 98, 2.0, 0.22, 0.02);
+                double[] notes = {783.99, 1046.5, 1318.51};
+                for (int i = 0; i < notes.length; i++) bell(BELL_CELESTA, notes[i], 0.9 + 0.1 * i, 0.09 - 0.015 * i, 0.5 + i * 0.08);
+                reverb(0.3, 2.0);
+                edges(0.002, 0.1);
                 break;
             }
             case Snd.ZAP:
@@ -354,15 +590,33 @@ final class Synth {
                 noise(0.05, 0.08, 7000, 0.12);
                 break;
             case Snd.CHEST: {
-                // 开宝箱：木头“咔哒”一声 + 金币叮叮当当往上走
-                noise(0.05, 0.3, 1200, 0);
-                tone(SQUARE, 180, 120, 0.06, 0.08, 0);
-                double[] notes = {988, 1319, 1175, 1568, 1976, 2349};
+                // 开史诗宝箱：木盖“咔哒”一声 + 一闪 -> 竖琴拨弦的大调琶音往上走（上面叠着钢片琴）-> 一串钟琴大和弦，暖垫托着，几粒闪光撒下来
+                noise(0.04, 0.3, 1500, 0);
+                tone(SINE, 190, 110, 0.07, 0.2, 0);
+                swell(0.35, 0.08, 4000, 9000, 0.06, 0.4, 2.5);
+                double[] notes = {523.25, 659.25, 783.99, 1046.5, 1318.51};
                 for (int i = 0; i < notes.length; i++) {
-                    tone(TRIANGLE, notes[i], notes[i], 0.12, 0.16, 0.06 + i * 0.05);
-                    tone(SINE, notes[i] * 2, notes[i] * 2, 0.08, 0.04, 0.07 + i * 0.05);
+                    pluck(notes[i], 0.9, 0.2, 0.08 + i * 0.055, 0.8);
+                    bell(BELL_CELESTA, notes[i] * 2, 0.7, 0.07, 0.08 + i * 0.055);
                 }
-                noise(0.3, 0.05, 9000, 0.08);
+                double[] top = {1046.5, 1318.51, 1567.98, 2093};
+                for (int i = 0; i < top.length; i++) bell(BELL_GLOCK, top[i], 1.0, 0.1, 0.4 + i * 0.015);
+                double[] chord = {261.63, 392, 523.25, 659.25};
+                for (double f : chord) pad(f, 1.1, 0.09, 0.1, 0.12);
+                double[] sparkle = {3136, 3951, 3520, 4186, 3322, 3729};
+                for (int i = 0; i < sparkle.length; i++) bell(BELL_CELESTA, sparkle[i], 0.35, 0.03, 0.45 + i * 0.08);
+                reverb(0.3, 1.5);
+                edges(0.002, 0.08);
+                break;
+            }
+            case Snd.CHEST_PLAIN: {
+                // 开出普通道具：比史诗宝箱轻得多的“咔哒” + 两声软软的叮
+                noise(0.035, 0.22, 1300, 0);
+                tone(SINE, 180, 120, 0.06, 0.15, 0);
+                bell(BELL_CELESTA, 783.99, 0.45, 0.24, 0.06);
+                bell(BELL_CELESTA, 1174.66, 0.6, 0.22, 0.14);
+                reverb(0.18, 0.7);
+                edges(0.002, 0.05);
                 break;
             }
             case Snd.CURSE:
@@ -396,16 +650,126 @@ final class Synth {
             default:
                 break;
         }
-        // 去掉尾部的静音
+        // 去直流（一阶高通，约 15Hz）：拨弦、低频垫之类的会带一点偏置，首尾会“啪”一声
+        double hx = 0, hy = 0;
+        for (int i = 0; i < buf.length; i++) {
+            double x = buf[i];
+            hy = x - hx + 0.998 * hy;
+            hx = x;
+            buf[i] = (float) hy;
+        }
+        // 史诗 / 奖励类音效：高端再收一点（二阶低通），别刺耳
+        double lpf = lowpass(id);
+        if (lpf > 0) lowpass2(lpf);
+        // 去掉尾部：低于峰值 -54dB 的混响尾巴不要了，最后 80 毫秒淡出（不留“啪”）
+        double pk = 1e-9;
+        for (int i = 0; i < buf.length; i++) pk = Math.max(pk, Math.abs(buf[i]));
         int n = buf.length;
-        while (n > 1 && Math.abs(buf[n - 1]) < 1e-5f) n--;
+        double floor = Math.max(1e-5, pk * 0.002);
+        while (n > 1 && Math.abs(buf[n - 1]) < floor) n--;
+        n = Math.min(buf.length, n + (int) (0.05 * SR));
+        int fo = Math.min(n, (int) (0.08 * SR));
+        for (int i = 0; i < fo; i++) buf[n - 1 - i] *= (float) i / fo;
+        // 音量：史诗 / 奖励类音效按目标峰值归一（保证“大场面”总是最响、最饱满的）；其它的按 BOOST 微调（太轻的拉上来）
+        double gain = MASTER * boost(id);
+        double target = level(id);
+        if (target > 0) {
+            double peak = 1e-9;
+            for (int i = 0; i < n; i++) peak = Math.max(peak, Math.abs(buf[i]));
+            gain = Math.min(8, target / peak);
+        }
         short[] out = new short[n];
         for (int i = 0; i < n; i++) {
-            double v = buf[i] * MASTER;
-            v = v > 1 ? 1 : v < -1 ? -1 : v;
+            double v = softClip(buf[i] * gain);
             out[i] = (short) Math.round(v * 32767);
         }
         return out;
+    }
+
+    /** 二阶低通（RBJ biquad，Butterworth），原地处理整个缓冲区 */
+    private void lowpass2(double cutoff) {
+        double w0 = 2 * Math.PI * cutoff / SR, q = Math.sqrt(0.5);
+        double alpha = Math.sin(w0) / (2 * q), cw = Math.cos(w0);
+        double a0 = 1 + alpha;
+        double b0 = (1 - cw) / 2 / a0, b1 = (1 - cw) / a0, b2 = b0, a1 = -2 * cw / a0, a2 = (1 - alpha) / a0;
+        double x1 = 0, x2 = 0, y1 = 0, y2 = 0;
+        for (int i = 0; i < buf.length; i++) {
+            double x = buf[i];
+            double y = b0 * x + b1 * x1 + b2 * x2 - a1 * y1 - a2 * y2;
+            x2 = x1;
+            x1 = x;
+            y2 = y1;
+            y1 = y;
+            buf[i] = (float) y;
+        }
+    }
+
+    /** 需要收高端的音效的低通截止频率（0 = 不处理） */
+    private static double lowpass(int id) {
+        switch (id) {
+            case Snd.CHEST:
+            case Snd.LUCK:
+            case Snd.REVIVE:
+            case Snd.LIFE:
+            case Snd.CHEST_PLAIN: return 5200;
+            case Snd.WINGS:
+            case Snd.OCTOPUS:
+            case Snd.CLOAK: return 6200;
+            case Snd.DARKWINGS:
+            case Snd.DRAGON:
+            case Snd.BLOOD:
+            case Snd.BLOOD_OUT:
+            case Snd.BLOOD_END: return 7000;
+            default: return 0;
+        }
+    }
+
+    /** 软削波：0.9 以内原样，超出的部分平滑压进 1.0 以内（万一叠得太响也不会“啪”地削平） */
+    private static double softClip(double v) {
+        double a = Math.abs(v);
+        if (a <= 0.9) return v;
+        double o = 0.9 + 0.1 * Math.tanh((a - 0.9) / 0.1);
+        return v < 0 ? -o : o;
+    }
+
+    /** 归一化的目标峰值（0 = 不归一）：史诗道具最响，奖励类次之 */
+    static double level(int id) {
+        switch (id) {
+            case Snd.DRAGON: return 0.78;
+            case Snd.BLOOD:
+            case Snd.BLOOD_END: return 0.8;
+            case Snd.DARKWINGS: return 0.68;
+            case Snd.CHEST: return 0.7;
+            case Snd.WINGS:
+            case Snd.CLOAK:
+            case Snd.REVIVE: return 0.62;
+            case Snd.OCTOPUS:
+            case Snd.BLOOD_OUT:
+            case Snd.LIFE: return 0.5;
+            case Snd.LUCK: return 0.45;
+            case Snd.CHEST_PLAIN: return 0.42;
+            default: return 0;
+        }
+    }
+
+    /** 没有归一的音效的音量微调：几个循环出现的节拍音太轻，拉上来一点 */
+    private static double boost(int id) {
+        switch (id) {
+            case Snd.PROP: return 2.2;
+            case Snd.JET: return 2.0;
+            case Snd.WHOOSH: return 2.0;
+            case Snd.THUNDER: return 2.2;
+            case Snd.FIREBALL: return 1.7;
+            case Snd.FLAP: return 1.6;
+            case Snd.SHOOT: return 1.5;
+            case Snd.OCTOJET: return 1.5;
+            case Snd.MDIE: return 1.4;
+            case Snd.DOOM: return 1.4;
+            case Snd.DARKFLAP: return 1.3;
+            case Snd.DRAGONFLAP: return 1.3;
+            case Snd.JUMP: return 1.2;
+            default: return 1;
+        }
     }
 
     /** 16 位单声道 WAV */
