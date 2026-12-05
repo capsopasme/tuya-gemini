@@ -68,14 +68,14 @@ final class CometArt {
             {2.8f, 0.0f, 0.44f, 0.62f, -0.3f, 0, 0},
     };
     private static final int[][] COLS_B = {
-            {0x00a0102a, 0x22a0102a, 0x18a0102a, 0x00a0102a},
-            {0x008a0c22, 0x408a0c22, 0x2e8a0c22, 0x008a0c22},
-            {0x00700a1c, 0x88700a1c, 0x55700a1c, 0x00700a1c},
-            {0x40a00c24, 0xe0900a20, 0x88700818, 0x00500610},
-            {0x00ff2a40, 0xf2ff3850, 0x99ff2a40, 0x00ff2a40},
-            {0x00ff8090, 0xd9ff8090, 0x73ff5068, 0x00ff5068},
-            {0x80ff3048, 0xf2ff4058, 0x99e01830, 0x00e01830},
-            {0xffffffff, 0xffffe4e8, 0xb3ff7088, 0x00ff7088},
+            {0x00700a1c, 0x28700a1c, 0x1c700a1c, 0x00700a1c},
+            {0x00780c1c, 0x48780c1c, 0x34780c1c, 0x00780c1c},
+            {0x00600814, 0x94600814, 0x60600814, 0x00600814},
+            {0x40780a1c, 0xe0600616, 0x88400510, 0x00300308},
+            {0x00a01428, 0xd8a01428, 0x80a01428, 0x00a01428},
+            {0x00c02a42, 0xc0c02a42, 0x66a01a30, 0x00a01a30},
+            {0x80a01a30, 0xf2b0203a, 0x99781020, 0x00781020},
+            {0xffe8a8b0, 0xffc05a6a, 0xb3902a3c, 0x00902a3c},
     };
     /** 每一种尾迹的波动频率（沿尾迹 / 随时间） */
     private static final float[] WOB_A = {13, 34}, WOB_T = {5, 21};
@@ -125,8 +125,8 @@ final class CometArt {
             grads[1][i] = Grad.linear(0, 0, 1, 0, COLS_B[i], STOPS);
             paths[i] = new Path();
         }
-        bloodGlow = Grad.radial(0, 0, 1, new int[]{0xffffffff, 0xddff6a7a, 0x66c8142e, 0x00c8142e}, new float[]{0, 0.2f, 0.5f, 1});
-        bloodHalo = Grad.radial(0, 0, 1, new int[]{0x773a0610, 0x333a0610, 0x003a0610}, new float[]{0.3f, 0.65f, 1});
+        bloodGlow = Grad.radial(0, 0, 1, new int[]{0xffe8a8b0, 0xccc02a42, 0x66781020, 0x00781020}, new float[]{0, 0.2f, 0.5f, 1});
+        bloodHalo = Grad.radial(0, 0, 1, new int[]{0x99200408, 0x44200408, 0x00200408}, new float[]{0.3f, 0.65f, 1});
         Path hx = new Path();
         for (int i = 0; i <= 6; i++) {
             double a = i * Math.PI / 3 + Math.PI / 6;
@@ -151,7 +151,7 @@ final class CometArt {
         bl.lineTo(0, 0.08f);
         bl.close();
         bloodBlade = bl;
-        bladeGrad = Grad.linear(0, 0, 1, 0, new int[]{0x99400610, 0xf0b0102a, 0xffff4a5e, 0xffffc8d0}, new float[]{0, 0.45f, 0.85f, 1});
+        bladeGrad = Grad.linear(0, 0, 1, 0, new int[]{0x99200408, 0xf0580814, 0xff8a1426, 0xffd8485e}, new float[]{0, 0.45f, 0.85f, 1});
         Path hn = new Path();
         for (int s = -1; s <= 1; s += 2) {
             hn.moveTo(s * 5, -7);
@@ -160,7 +160,7 @@ final class CometArt {
             hn.close();
         }
         bloodHorn = hn;
-        hornGrad = Grad.linear(0, -27, 0, -7, new int[]{0xffffd0d6, 0xffe8203c, 0xff5a0a18}, new float[]{0, 0.35f, 1});
+        hornGrad = Grad.linear(0, -27, 0, -7, new int[]{0xffe0707e, 0xff8a1426, 0xff38050c}, new float[]{0, 0.35f, 1});
         headGlow = Grad.radial(0, 0, 1, new int[]{0xffffffff, 0xccbfe0ff, 0x558fa8ff, 0x008fa8ff}, new float[]{0, 0.18f, 0.5f, 1});
         inkHalo = Grad.radial(0, 0, 1, new int[]{0x6611142a, 0x3311142a, 0x0011142a}, new float[]{0.3f, 0.65f, 1});
     }
@@ -169,7 +169,7 @@ final class CometArt {
      * 画尾迹 + 彗星头。active = 正在飞遁（头跟着插值后的主角位置走）；否则尾迹原地淡掉。
      * (hx, hy) = 头的位置（世界坐标，已插值）；now = 渲染时刻（和 Game.t 同一时钟）
      */
-    void draw(Game g, int kind, boolean active, float hx, float hy, float hvx, float hvy, double now, float W, float viewTop, float viewBot) {
+    void draw(Game g, int kind, boolean active, float st, float hx, float hy, float hvx, float hvy, double now, float W, float viewTop, float viewBot) {
         int n = g.cometN;
         if (n <= 0) return;
         init();
@@ -209,7 +209,7 @@ final class CometArt {
             np++;
         }
         if (np < 2) {
-            if (active) head(kind, hx, hy, hvx, hvy, now, fade, W);
+            if (active) head(kind, st, hx, hy, hvx, hvy, now, fade, W);
             return;
         }
         // 斗篷结束后不再记录新点：越来越多的点超过最长年龄被丢掉，尾迹从尾巴往回缩，同时整体淡掉
@@ -309,17 +309,25 @@ final class CometArt {
             }
             if (off != 0) c.restore();
         }
-        if (active) head(kind, hx, hy, hvx, hvy, now, fade, W);
+        if (active) head(kind, st, hx, hy, hvx, hvy, now, fade, W);
     }
 
     /** 彗星头：墨色的晕 → 月白的光 → 顺着速度方向拉长的亮核，外面两道斜着绕转的细光环和一枚星芒 */
-    private void head(int kind, float hx, float hy, float vx, float vy, double now, float fade, float W) {
+    private void head(int kind, float st, float hx, float hy, float vx, float vy, double now, float fade, float W) {
         float t = (float) now;
+        // 披甲转场：血魔从墨里“蹦”出来（先放大过头再回弹），和飞龙变身一个节奏
+        float pop = kind == 1 && st < 0.34f ? Math.max(0.05f, easeOutBack(st / 0.34f)) : 1;
         for (int pass = -1; pass <= 1; pass++) {
             float x = hx + pass * W;
             if (x < -44 || x > W + 44) continue;
-            if (kind == 1) bloodHeadAt(x, hy, vx, vy, t, fade);
-            else headAt(x, hy, vx, vy, t, fade);
+            if (kind == 1) {
+                if (pop != 1) {
+                    p.c.save();
+                    p.c.scale(pop, pop, x, hy);
+                }
+                bloodHeadAt(x, hy, vx, vy, t, fade);
+                if (pop != 1) p.c.restore();
+            } else headAt(x, hy, vx, vy, t, fade);
         }
     }
 
@@ -344,7 +352,7 @@ final class CometArt {
                 c.translate(6, 0);
                 c.scale(L, L);
                 p.fillShader(bloodBlade, bladeGrad, 0.92f);
-                p.stroke(bloodBlade, 0xccff6a7a, 1.1f / L);
+                p.stroke(bloodBlade, 0xccc03048, 1.1f / L);
                 c.restore();
             }
         }
@@ -357,8 +365,8 @@ final class CometArt {
         c.save();
         c.translate(x, y);
         c.rotate(deg(ang));
-        p.ovalFill(-3, 0, 10, 5, 0xffffffff);
-        p.ovalFill(-8, 0, 14, 2.6f, 0xccffd0d6);
+        p.ovalFill(-3, 0, 10, 5, 0xfff8d8dc);
+        p.ovalFill(-8, 0, 14, 2.6f, 0xcce08894);
         c.restore();
         // 六角血纹（静态路径旋转缩放）
         c.save();
@@ -366,7 +374,7 @@ final class CometArt {
         c.rotate(deg(t * 2.4f));
         float hk = 0.8f + 0.2f * (float) Math.sin(t * 11);
         c.scale(hk, hk);
-        p.stroke(bloodHex, 0xccff3a52, 1.4f / hk);
+        p.stroke(bloodHex, 0xccb02038, 1.4f / hk);
         c.restore();
         // 电弧：三根，每 1/24 秒换一次形状和方向
         for (int i = 0; i < 3; i++) {
@@ -375,7 +383,7 @@ final class CometArt {
             float ca = (float) Math.cos(a), sa = (float) Math.sin(a);
             Bolt.blood(p, x + ca * 6, y + sa * 6, x + ca * r1, y + sa * r1, 1.1f, 0.9f, i * 5.3f + q, t);
         }
-        Art.sparkle(p, x, y, 11 * flick, 0xe6ffffff);
+        Art.sparkle(p, x, y, 11 * flick, 0xe6f0b0ba);
         // 两只血角（画在最上面）
         c.save();
         c.translate(x, y - 2);
@@ -422,6 +430,11 @@ final class CometArt {
         Art.sparkle(p, 0, 0, 7 * tw, 0x99bfe0ff);
         c.restore();
         p.ga = ga0;
+    }
+
+    private static float easeOutBack(float x) {
+        float c1 = 1.70158f, c3 = c1 + 1, m = x - 1;
+        return 1 + c3 * m * m * m + c1 * m * m;
     }
 
     static boolean visible(Game g, Hero d, double now) {

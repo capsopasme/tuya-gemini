@@ -57,7 +57,9 @@ public final class Game {
     // 倒霉蘑菇：生效的 C.DOOM_T 秒内，落脚的平台踩一下就碎。doomLeftT = 剩余秒数，doomT = HUD 动画计时
     public boolean doom;
     public double doomLeftT, doomT = 99;
-    double breathCd, roarCd, zapCd, stopCd, skyCd, chainX, chainY, chainT = -9;
+    double breathCd, roarCd, zapCd, stopCd, novaT;
+    /** 屏幕上还活着的墨粉特效个数（限流用） */
+    int dustN;
     /** 顿帧：剩余秒数（期间物理冻结，画面照常画、照常抖） */
     public double hitStop;
     /** 血遁连击：这一次血遁劈碎了多少东西；comboT = 上一次加连击后的秒数（HUD 动画用） */
@@ -143,8 +145,8 @@ public final class Game {
         cometKind = 0;
         breathCd = roarCd = zapCd = 0;
         chestT = 99;
-        hitStop = stopCd = skyCd = 0;
-        chainT = -9;
+        hitStop = stopCd = novaT = 0;
+        dustN = 0;
         combo = 0;
         comboT = 99;
         double baseY = H - 56;
@@ -245,7 +247,7 @@ public final class Game {
         m.y = m.y0 = m.py = y;
         m.t = rand(0, 6);
         m.flash = m.vx = m.vy = m.rot = m.amp = m.sp = 0;
-        m.dead = false;
+        m.dead = m.gone = false;
         if (kind == M_BLOB) {
             m.w = 52;
             m.h = 44;
@@ -574,6 +576,7 @@ public final class Game {
             double left = T - d.stateT;
             double tv = -(left > ramp ? V : lerp(250, V, Math.max(0, left) / ramp));
             if (dragon && d.stateT < C.DRAGON_HOVER) tv = -160;
+            if (blood && d.stateT < C.BLOOD_HOVER) tv = -160;
             double acc = dragon ? 5600 : blood ? 6000 : cloak ? 5200 : dark ? 4600 : wings ? 3600 : octo ? 3400 : 2600;
             d.vy += clamp(tv - d.vy, -acc * dt, acc * dt);
             d.y += d.vy * dt;
@@ -586,7 +589,13 @@ public final class Game {
             if (wings || octo) ghostT = Math.max(ghostT, 0.05);
             if (wings || dragon || cloak || octo || blood) smash();
             if (dragon) dragonBreath(dt, left);
-            if (blood) bloodStorm(dt, left);
+            if (blood) {
+                if (novaT > 0) {
+                    // 墨爆的那一刻：屏幕里的怪物和脚下的平台一起化作墨粉
+                    novaT -= dt;
+                    if (novaT <= 0) bloodNova(d.x, d.y - CENTER, true, false);
+                } else bloodStorm(dt, left);
+            }
             if (left <= 0) {
                 d.state = NORMAL;
                 d.stateT = 0;
@@ -948,10 +957,6 @@ public final class Game {
     void smashFx(double x, double y) {
         if (dd.state == DRAGON) {
             dragonBlastFx(x, y, 0);
-            return;
-        }
-        if (dd.state == BLOOD) {
-            bloodShatterFx(x, y, 0);
             return;
         }
         if (dd.state == CLOAK) {
@@ -1349,15 +1354,15 @@ public final class Game {
         trailT -= dt;
         if (trailT > 0) return;
         if (d.state == BLOOD) {
-            // 血遁身后：暗红血雾化开，火星和电弧一路甩出去；头边上噼啪作响的小电弧
+            // 血遁身后：暗红墨晕化开，暗红粉末一路甩出去；头边上偶尔噼啪一下小电弧
             trailT = 0.026;
             double cy = d.y - CENTER;
-            if (rnd() < 0.5)
+            if (rnd() < 0.6)
                 ink(d.x + (rnd() - 0.5) * 16, cy + 20 + rnd() * 34, -d.vx * 0.25 + (rnd() - 0.5) * 80, 50 + rnd() * 90,
-                        6 + rnd() * 8, BLOOD_INK[(int) (rnd() * 3)], 0.26 + rnd() * 0.2, 0.6 + rnd() * 0.4, 0);
+                        6 + rnd() * 9, BLOOD_INK[(int) (rnd() * 3)], 0.3 + rnd() * 0.25, 0.6 + rnd() * 0.4, 0);
             part(rnd() < 0.3 ? Fx.S_STAR : Fx.S_DOT, d.x + (rnd() - 0.5) * 22, cy + 10 + rnd() * 30, (rnd() - 0.5) * 120 - d.vx * 0.2,
                     80 + rnd() * 160, 0, 1.4, 1.5 + rnd() * 2, (rnd() - 0.5) * 8, BLOOD_COLS[(int) (rnd() * BLOOD_COLS.length)], 0.4 + rnd() * 0.35);
-            if (rnd() < 0.55) {
+            if (rnd() < 0.18) {
                 double a = rnd() * TAU, r = 26 + rnd() * 34;
                 bolt(d.x, cy, d.x + Math.cos(a) * r, cy + Math.sin(a) * r * 0.8 + 10, 1.1, 0.07 + rnd() * 0.05, 0);
             }
@@ -1703,10 +1708,10 @@ public final class Game {
                 EMBER[(int) (rnd() * EMBER.length)], 0.4 + rnd() * 0.35);
     }
 
-    // ---------- 暗红血铠：血色光遁 + 雷电粉碎沿途一切 ----------
-    private static final int[] BLOOD_COLS = {0xff2a40, 0xff6a7a, 0xffd0d6, 0xffffff, 0xb0102a};
-    private static final int[] BLOOD_INK = {0x3a0610, 0x5a0a18, 0x24040a};
-    private static final int[] BLOOD_SHARD = {0x8a0c20, 0xc8142e, 0xff4a5e, 0x3a0610};
+    // ---------- 暗红血铠：披甲化作血魔光遁，沿途一切化作暗红墨粉 ----------
+    private static final int[] BLOOD_COLS = {0x8a1424, 0xb02034, 0x5a0a16, 0xe0405a, 0x3a0610};
+    private static final int[] BLOOD_INK = {0x4a0612, 0x6a0a18, 0x300510};
+    private static final int[] BLOOD_SHARD = {0x5a0a18, 0x8a1020, 0xb01c30, 0x24040a};
     private static final int[] CHEST_COLS = {0xffd65c, 0xfff2a8, 0xffffff, 0xffb02e};
     private static final int[] CURSE_COLS = {0x5a1a3a, 0x8a2a4a, 0x2d2d26, 0xb04060};
 
@@ -1733,96 +1738,105 @@ public final class Game {
     }
 
     /**
-     * 血遁飞行中每一步：屏幕里前方的怪物和黑洞被闪电劈碎；光遁头附近（上方 BLOOD_REACH_UP、下方 BLOOD_REACH_DOWN 以内）的平台
-     * 不管在屏幕哪一边全部被雷电粉碎（最后 BLOOD_SAFE_T 秒不再劈平台，落回来时还有路）。
+     * 暗红墨粉：一个特效对象，渲染时用哈希程序化地画 n 粒（w×h 的方块，或者 disc 圆盘）。
+     * 先是整件物体“电白”一下变成暗红剪影，再一粒一粒脱落、打着旋飘散、缩小、淡掉。
+     * spd = 散开速度倍数；vy = 整团跟着飞行往上带的速度（让墨粉在身后拖成一片）。
+     * 同屏最多 DUST_MAX 团，超过就不再生成，渲染开销有上限。
+     */
+    static final int DUST_MAX = 30;
+
+    void dust(double x, double y, double w, double h, int n, boolean disc, double spd, double vy, double delay) {
+        dust(x, y, w, h, n, disc, spd, vy, delay, 0.85);
+    }
+
+    void dust(double x, double y, double w, double h, int n, boolean disc, double spd, double vy, double delay, double life) {
+        if (dustN >= DUST_MAX || fx.size() > 320) return;
+        dustN++;
+        Fx f = newFx(Fx.DUST);
+        f.x = x;
+        f.y = y;
+        f.w = w;
+        f.h = h;
+        f.n = n;
+        f.shape = disc ? 1 : 0;
+        f.size = spd;
+        f.vy = vy;
+        f.ph = (int) (rnd() * 1000000);
+        f.R = Math.max(w, h) * 0.5 + 100 * spd; // 粒子最远飘出的距离（视口裁剪用）
+        f.life = life;
+        f.delay = delay;
+        addFx(f);
+    }
+
+    /** 飞行中让墨粉带着的往上速度：比镜头慢一点，墨粉缓缓落在身后 */
+    private double dustVy() {
+        return dd.state == BLOOD ? dd.vy * 0.7 : 0;
+    }
+
+    /**
+     * 血遁飞行中每一步：屏幕里前方的怪物和黑洞化作墨粉（劈中的一瞬间画面顿一下）；
+     * 光遁头附近（上方 BLOOD_REACH_UP、下方 BLOOD_REACH_DOWN 以内）的平台不管在屏幕哪一边全部化作墨粉
+     * （最后 BLOOD_SAFE_T 秒不再碰平台，落回来时还有路）。
      */
     void bloodStorm(double dt, double left) {
         Hero d = dd;
         zapCd -= dt;
         stopCd -= dt;
-        double hx = d.x, hy = d.y - CENTER;
+        double hy = d.y - CENTER;
         double visTop = camY + 6;
-        // 怪物和黑洞：天雷从屏幕顶上劈下来，劈中的一瞬间画面顿一下
         for (int i = 0; i < monsters.size(); i++) {
             Monster m = monsters.get(i);
             if (m.dead || m.y < visTop || m.y > hy + 140) continue;
-            killMonster(m);
-            m.vy = -560;
-            m.vx = (wrapDx(m.x, hx) >= 0 ? 1 : -1) * rand(140, 240);
-            skyStrike(m.x, m.y, true);
-            strikeBolt(hx, hy, m.x, m.y, 2.2);
-            bloodShatterFx(m.x, m.y, 0);
+            powderMonster(m);
             bigHit();
             sfx(Snd.SMASH);
         }
         for (int i = holes.size() - 1; i >= 0; i--) {
             Hole h = holes.get(i);
             if (h.y < visTop || h.y > hy + 140) continue;
+            powderHole(h);
             holePool.add(holes.remove(i));
-            skyStrike(h.x, h.y, true);
-            bloodShatterFx(h.x, h.y, 0);
             bigHit();
             sfx(Snd.SMASH);
-        }
-        // 没有目标时也时不时劈下一道天雷（雷暴一直跟着光遁走）
-        skyCd -= dt;
-        if (skyCd <= 0) {
-            skyCd = 0.16 + rnd() * 0.14;
-            skyStrike(hx + (rnd() - 0.5) * 220, hy - 60 - rnd() * 160, false);
         }
         if (left <= C.BLOOD_SAFE_T) return;
         for (int i = 0; i < platforms.size(); i++) {
             Platform p = platforms.get(i);
             if (p.dead || p.y < hy - C.BLOOD_REACH_UP || p.y > hy + C.BLOOD_REACH_DOWN) continue;
-            // 连锁闪电：刚劈碎的平台附近，下一道从那块平台上跳过去，在屏幕上爬成一张电网；否则从光遁头或者天上劈下来
-            double px = p.x, py = p.y + p.h * 0.5;
-            if (t - chainT < 0.07 && Math.abs(wrapDx(px, chainX)) + Math.abs(py - chainY) < 230) shatterPlatform(p, chainX, chainY);
-            else if (rnd() < 0.3) {
-                skyStrike(px, py, false);
-                shatterPlatform(p, Double.NaN, 0);
-            } else shatterPlatform(p, hx, hy);
-            chainX = px;
-            chainY = py;
-            chainT = t;
+            powderPlatform(p);
         }
     }
 
-    /** 劈中怪物：画面顿一下（短暂停帧）+ 闪一下（有冷却，不会一直卡） */
+    /** 劈中怪物：画面顿一下（短暂停帧，有冷却，不会一直卡） */
     void bigHit() {
         if (stopCd <= 0) {
             hitStop = 0.05;
             stopCd = 0.28;
         }
-        flash = Math.max(flash, 0.22);
-        flashCol = 0xffd0d6;
     }
 
-    /** 天雷：从屏幕顶上劈到 (x, y)，落点炸开一圈；big = 劈怪物的粗雷 */
-    void skyStrike(double x, double y, boolean big) {
+    /** 天雷：从屏幕顶上劈到 (x, y)，落点炸开一圈（散去时电碎前方怪物用） */
+    void skyStrike(double x, double y) {
         double top = camY - 30;
         if (y - top < 40) return;
-        bolt(x + (rnd() - 0.5) * 60, top, x, y, big ? 3.6 : 2.4, big ? 0.24 : 0.18, 0);
-        glow(x, y, big ? 70 : 44, 0xff3a50, 0.2, 0);
-        glow(x, y, big ? 28 : 18, 0xffffff, 0.1, 0);
-        shockwave(x, y + 4, big ? 420 : 280, big ? 4 : 2.4, 0xff4a5e, 0.35, 0.3, 0);
-        if (big) {
-            flash = Math.max(flash, 0.16);
-            flashCol = 0xffd0d6;
-        }
-        shake = Math.max(shake, big ? 8 : 3.5);
+        bolt(x + (rnd() - 0.5) * 60, top, x, y, 3.6, 0.24, 0);
+        glow(x, y, 70, 0x8a1424, 0.2, 0);
+        glow(x, y, 28, 0xffe0e4, 0.1, 0);
+        shockwave(x, y + 4, 420, 4, 0x8a1424, 0.35, 0.3, 0);
+        shake = Math.max(shake, 8);
         zap();
     }
 
     /** 闪电从 (x0, y0) 劈到目标（左右循环屏幕时走最短的那一边） */
     void strikeBolt(double x0, double y0, double tx, double ty, double w) {
         double x1 = x0 + wrapDx(tx, x0);
-        double life = w < 2 ? 0.12 + rnd() * 0.05 : 0.16 + rnd() * 0.06; // 劈平台的细闪电短一点，画面不至于糊成一片
+        double life = 0.16 + rnd() * 0.06;
         bolt(x0, y0, x1, ty, w, life, 0);
         if (Math.abs(x1 - tx) > 1) bolt(x0 + (tx - x1), y0, tx, ty, w, life, 0); // 跨边缘：另一边也画一截
     }
 
-    /** 平台被雷电劈碎：炸成三块烧红的碎片 + 火星；上面的果实顺手收走，其它道具一起粉碎 */
-    void shatterPlatform(Platform p, double fromX, double fromY) {
+    /** 平台化作墨粉：整块脱落成一把暗红粉末；上面的果实顺手收走，其它道具一起化灰 */
+    void powderPlatform(Platform p) {
         p.dead = true;
         p.fade = 99;
         Item it = p.item;
@@ -1830,49 +1844,35 @@ public final class Game {
             it.used = true;
             if (fruit(it.type)) giveFruit(it.type, p.x + it.ox, p.y - 18);
         }
-        double cx = p.x;
-        if (!Double.isNaN(fromX)) strikeBolt(fromX, fromY, p.x, p.y + p.h * 0.5, 1.7);
-        if (dd.state == BLOOD) addCombo(1);
-        for (int k = -1; k <= 1; k++) {
-            if (debris.size() > 45) break;
-            Debris q = take(debrisPool);
-            if (q == null) q = new Debris();
-            q.type = p.type;
-            q.hot = 1;
-            q.w = p.w / 3 - 1;
-            q.h = p.h;
-            q.x = cx + k * p.w / 3;
-            q.y = p.y;
-            q.rot = 0;
-            q.vx = k * (90 + rnd() * 120) + (rnd() - 0.5) * 60;
-            q.vy = -(160 + rnd() * 220);
-            q.vr = (k == 0 ? (rnd() - 0.5) : k) * (5 + rnd() * 6);
-            debris.add(q);
+        addCombo(1);
+        dust(p.x, p.y + p.h * 0.5, p.w, p.h, 14, false, 1, dustVy(), 0, 0.6); // 平台多，粉末散得快一点，同屏团数才压得住
+        if (zapCd <= 0) {
+            zapCd = 0.07;
+            sfx(Snd.CRUMBLE);
         }
-        if (fx.size() < 300) {
-            burst(p.x, p.y + 4, 5, 0, -PI, 0, 120, 340, 700, 1.4, 1.8, 3.6, 0.3, 0.55, 30, SH_SD, BLOOD_COLS);
-            if (rnd() < 0.5) shockwave(p.x, p.y + 6, 260, 2.2, 0xff4a5e, 0.35, 0.22, 0);
-        }
-        zap();
     }
 
-    /** 怪物 / 黑洞被雷电粉碎：血色冲击波 + 一圈向外劈开的短电弧 + 暗红碎片 */
-    void bloodShatterFx(double x, double y, double delay) {
-        if (dd.state == BLOOD) addCombo(3);
-        shockwave(x, y, 480, 6, 0xb0102a, 1, 0.38, delay);
-        shockwave(x, y, 360, 2.4, 0xffd0d6, 1, 0.3, delay + 0.03);
-        glow(x, y, 64, 0xff2a40, 0.24, delay);
-        glow(x, y, 26, 0xffffff, 0.12, delay);
-        int n = 5;
-        double a0 = rnd() * TAU;
-        for (int i = 0; i < n; i++) {
-            double a = a0 + i * TAU / n + (rnd() - 0.5) * 0.5, r = 34 + rnd() * 30;
-            bolt(x, y, x + Math.cos(a) * r, y + Math.sin(a) * r, 1.3, 0.14 + rnd() * 0.06, delay);
-        }
-        burst(x, y, 10, delay, 0, TAU, 160, 460, 700, 1.3, 2.6, 5.2, 0.4, 0.7, 10, SH_SHARD, BLOOD_SHARD);
-        burst(x, y, 6, delay, 0, TAU, 120, 360, 300, 1.4, 2, 4, 0.35, 0.6, 10, SH_SD, BLOOD_COLS);
-        popText(x, y - 26, rnd() < 0.5 ? "碎!" : "雷!", 26, 0xb0102a, delay, 0.75);
-        shake = Math.max(shake, 6.5);
+    /** 怪物化作墨粉：整只脱落成暗红粉末，一圈暗红冲击波 */
+    void powderMonster(Monster m) {
+        killMonster(m);
+        m.gone = true;
+        addCombo(3);
+        dust(m.x, m.y, m.w, m.h, 26, false, 1.25, dustVy(), 0);
+        blastRing(m.x, m.y);
+    }
+
+    void powderHole(Hole h) {
+        addCombo(3);
+        dust(h.x, h.y, h.r * 2, h.r * 2, 24, true, 1.25, dustVy(), 0);
+        blastRing(h.x, h.y);
+    }
+
+    private void blastRing(double x, double y) {
+        shockwave(x, y, 420, 6, 0x4a0812, 1, 0.34, 0);
+        shockwave(x, y, 300, 2, 0xe0405a, 1, 0.28, 0.03);
+        glow(x, y, 50, 0x8a1424, 0.2, 0);
+        popText(x, y - 26, rnd() < 0.5 ? "湮!" : "灭!", 26, 0x6a0c1a, 0, 0.7);
+        shake = Math.max(shake, 5);
     }
 
     void addCombo(int n) {
@@ -1880,85 +1880,107 @@ public final class Game {
         comboT = 0;
     }
 
-    /** 屏幕里的怪物和黑洞全部被闪电劈碎（血铠披上和散去时） */
-    void bloodNova(double x, double y, boolean plats) {
-        double top = camY - 30, bot = camY + H + 30;
+    /**
+     * 屏幕里的怪物和黑洞化作墨粉。plats = 脚下和身边的平台也一起化灰（披甲时）；
+     * zap = 散去时：前方 BLOOD_AHEAD 以内的怪物和黑洞先被闪电劈中（电白一下）再化成粉末。
+     */
+    void bloodNova(double x, double y, boolean plats, boolean zap) {
+        double top = zap ? camY - C.BLOOD_AHEAD : camY - 30, bot = camY + H + 30;
         int n = 0;
         for (int i = 0; i < monsters.size(); i++) {
             Monster m = monsters.get(i);
             if (m.dead || m.y < top || m.y > bot) continue;
-            killMonster(m);
-            double a = Math.atan2(m.y - y, wrapDx(m.x, x));
-            m.vx = Math.cos(a) * 320;
-            m.vy = Math.sin(a) * 320 - 420;
-            strikeBolt(x, y, m.x, m.y, 2.6);
-            skyStrike(m.x, m.y, true);
-            bloodShatterFx(m.x, m.y, 0.03 * n++);
+            if (zap) {
+                strikeBolt(x, y, m.x, m.y, 2.6);
+                skyStrike(m.x, m.y);
+            }
+            powderMonster(m);
+            n++;
         }
         for (int i = holes.size() - 1; i >= 0; i--) {
             Hole h = holes.get(i);
             if (h.y < top || h.y > bot) continue;
+            if (zap) {
+                strikeBolt(x, y, h.x, h.y, 2.6);
+                skyStrike(h.x, h.y);
+            }
+            powderHole(h);
             holePool.add(holes.remove(i));
-            strikeBolt(x, y, h.x, h.y, 2.6);
-            bloodShatterFx(h.x, h.y, 0.03 * n++);
+            n++;
         }
         if (plats) {
-            // 披上血铠的一瞬间：脚下和身边的平台也一起被雷暴粉碎（往上的路不动）
+            // 墨爆的一瞬间：脚下和身边的平台也一起化灰（往上的路不动）
             for (int i = 0; i < platforms.size(); i++) {
                 Platform p = platforms.get(i);
-                if (!p.dead && p.y > y - C.BLOOD_REACH_UP && p.y < bot) shatterPlatform(p, x, y);
+                if (!p.dead && p.y > y - C.BLOOD_REACH_UP && p.y < bot) powderPlatform(p);
+            }
+            flash = Math.max(flash, 0.5);
+            flashCol = 0x8a1424;
+        }
+        if (n > 0) {
+            sfx(Snd.SMASH);
+            if (zap) {
+                stopCd = 0;
+                bigHit();
+                flash = Math.max(flash, 0.3);
+                flashCol = 0xffd0d6;
             }
         }
-        if (n > 0) sfx(Snd.SMASH);
     }
 
-    /** 披上暗红血铠：一圈血色铠片被吸进来 -> 0.16 秒后雷暴炸开，小海星化作暗红光遁 */
+    /**
+     * 披上暗红血铠（学飞龙的变身转场）：铠片碎成暗红甲片被吸进来、一团浓墨聚起 -> BLOOD_BURST 秒后墨爆：
+     * 血魔破墨而出（带悬停弹出），墨团向四面泼开，墨粉炸成一圈，沿途清场；整个屏幕先被墨吞掉再泛起暗红。
+     */
     void bloodStartFx(double x, double y) {
-        double D = 0.16;
+        double D = C.BLOOD_BURST;
+        novaT = D;
         for (int i = 0; i < 22; i++) {
             double a = ((double) i / 22) * TAU + rnd() * 0.2;
             double r = 105 + rnd() * 35;
             part(i % 3 == 0 ? Fx.S_SHARD : Fx.S_DOT, x + Math.cos(a) * r, y + Math.sin(a) * r, (-Math.cos(a) * r) / D,
                     (-Math.sin(a) * r) / D, 0, 0, 3 + rnd() * 2.5, 10, BLOOD_SHARD[i % 3], D);
         }
-        glow(x, y, 70, 0x5a0a18, D + 0.05, 0);
-        for (int i = 0; i < 6; i++) {
-            double a = rnd() * TAU, r = 60 + rnd() * 40;
-            bolt(x + Math.cos(a) * r, y + Math.sin(a) * r, x, y, 1.4, D, 0);
+        ink(x, y, 0, 0, 40, 0x16020a, 0.9, D + 0.3, 0);
+        glow(x, y, 80, 0x3a0610, D + 0.05, 0);
+        spiral(x, y, 6, 150, 4, rnd() * TAU, -7, 0x5a0a18, D + 0.1, 0);
+        // 破墨而出
+        shockwave(x, y, 1150, 16, 0x16020a, 1, 0.7, D);
+        shockwave(x, y, 980, 9, 0x6a0a16, 1, 0.62, D + 0.02);
+        shockwave(x, y, 800, 5, 0xb01c30, 1, 0.55, D + 0.06);
+        shockwave(x, y, 640, 2.4, 0xe0405a, 1, 0.5, D + 0.1);
+        shockwave(x, y + CENTER, 1300, 7, 0x6a0a16, 0.3, 0.6, D);
+        glow(x, y, 230, 0x5a0a18, 0.55, D);
+        glow(x, y, 100, 0xc02a40, 0.3, D);
+        beam(x, y + 60, 110, 950, 0x5a0a18, 0.75, D);
+        beam(x, y + 60, 44, 800, 0xb01c30, 0.6, D + 0.03);
+        rays(x, y, 26, 0, (TAU * 25) / 26, 220, 5, 0x6a0a16, 0.55, D);
+        rays(x, y, 13, 0.12, 0.12 + (TAU * 12) / 13, 160, 2.4, 0xe0405a, 0.45, D + 0.03);
+        // 墨爆：一大团一大团的浓墨向四面泼开
+        for (int i = 0; i < 14; i++) {
+            double a = i * TAU / 14 + (rnd() - 0.5) * 0.4, sp = 140 + rnd() * 320;
+            ink(x, y, Math.cos(a) * sp, Math.sin(a) * sp * 0.9, 14 + rnd() * 16, BLOOD_INK[i % 3], 0.55 + rnd() * 0.3, 0.8 + rnd() * 0.6, D);
         }
-        shockwave(x, y, 1150, 16, 0x24040a, 1, 0.7, D);
-        shockwave(x, y, 980, 9, 0xb0102a, 1, 0.62, D + 0.02);
-        shockwave(x, y, 800, 5, 0xff2a40, 1, 0.55, D + 0.06);
-        shockwave(x, y, 640, 2.6, 0xffffff, 1, 0.5, D + 0.1);
-        shockwave(x, y + CENTER, 1300, 7, 0xff3a50, 0.3, 0.6, D);
-        glow(x, y, 230, 0xb0102a, 0.55, D);
-        glow(x, y, 110, 0xffd0d6, 0.3, D);
-        beam(x, y + 60, 110, 950, 0xb0102a, 0.75, D);
-        beam(x, y + 60, 44, 800, 0xff6a7a, 0.6, D + 0.03);
-        rays(x, y, 26, 0, (TAU * 25) / 26, 220, 5, 0xff2a40, 0.55, D);
-        rays(x, y, 13, 0.12, 0.12 + (TAU * 12) / 13, 160, 2.6, 0xffe0e4, 0.45, D + 0.03);
-        for (int i = 0; i < 12; i++) {
-            double a = i * TAU / 12 + (rnd() - 0.5) * 0.4, r = 150 + rnd() * 140;
-            bolt(x, y, x + Math.cos(a) * r, y + Math.sin(a) * r, 2.2, 0.22 + rnd() * 0.12, D + rnd() * 0.08);
-        }
-        burst(x, y, 30, D, 0, TAU, 240, 760, 300, 1.4, 3, 7, 0.6, 1.2, 16, SH_SHARD, BLOOD_SHARD);
-        burst(x, y, 18, D, 0, TAU, 160, 520, 260, 1.3, 2, 4.5, 0.7, 1.3, 20, SH_SD, BLOOD_COLS);
-        popText(x, y - 64, "血遁!!", 44, 0xb0102a, D, 1.1);
+        // 墨粉炸成一圈
+        dust(x, y, 40, 40, 26, true, 3.4, 0, D);
+        dust(x, y, 90, 90, 26, true, 2.0, 0, D + 0.04);
+        burst(x, y, 24, D, 0, TAU, 240, 760, 300, 1.4, 3, 7, 0.6, 1.2, 16, SH_SHARD, BLOOD_SHARD);
+        burst(x, y, 12, D, 0, TAU, 160, 520, 260, 1.3, 2, 4.5, 0.7, 1.3, 20, SH_SD, BLOOD_COLS);
+        popText(x, y - 64, "血遁!!", 44, 0x7a0c1c, D, 1.1);
         shake = Math.max(shake, 15);
-        flash = Math.max(flash, 0.65);
-        flashCol = 0xc8142e;
-        bloodNova(x, y, true);
+        flash = Math.max(flash, 0.6);
+        flashCol = 0x16020a;
     }
 
-    /** 血遁散去：最后一记雷爆清屏 */
+    /** 血遁散去：最后一记雷爆，前方一段距离内的怪物和黑洞被电白、化作粉末 */
     void bloodEndFx() {
         Hero d = dd;
         double x = d.x, y = d.y - CENTER;
-        shockwave(x, y, 900, 10, 0xb0102a, 1, 0.6, 0);
-        shockwave(x, y, 700, 5, 0xff2a40, 1, 0.52, 0.05);
-        shockwave(x, y, 520, 2.5, 0xffffff, 1, 0.46, 0.1);
-        glow(x, y, 170, 0xb0102a, 0.45, 0);
-        rays(x, y, 22, 0, (TAU * 21) / 22, 180, 4.4, 0xff2a40, 0.5, 0);
+        shockwave(x, y, 900, 10, 0x4a0812, 1, 0.6, 0);
+        shockwave(x, y, 700, 5, 0xb01c30, 1, 0.52, 0.05);
+        shockwave(x, y, 520, 2.4, 0xe0405a, 1, 0.46, 0.1);
+        glow(x, y, 170, 0x5a0a18, 0.45, 0);
+        rays(x, y, 22, 0, (TAU * 21) / 22, 180, 4.4, 0x6a0a16, 0.5, 0);
         for (int i = 0; i < 10; i++) {
             double a = i * TAU / 10 + (rnd() - 0.5) * 0.5, r = 120 + rnd() * 120;
             bolt(x, y, x + Math.cos(a) * r, y + Math.sin(a) * r, 2, 0.2 + rnd() * 0.1, rnd() * 0.06);
@@ -1967,12 +1989,13 @@ public final class Game {
             double a = (double) i / 10 * TAU + rnd() * 0.3, sp = 100 + rnd() * 160;
             ink(x, y, Math.cos(a) * sp, Math.sin(a) * sp, 10 + rnd() * 10, BLOOD_INK[i % 3], 0.35 + rnd() * 0.2, 0.6 + rnd() * 0.4, 0);
         }
-        burst(x, y, 22, 0, 0, TAU, 200, 600, 400, 1.4, 2.5, 6, 0.6, 1.1, 20, SH_SHARD, BLOOD_SHARD);
-        popText(x, y - 50, "雷爆!!", 34, 0xb0102a, 0, 0.9);
+        dust(x, y, 50, 50, 26, true, 3.0, 0, 0);
+        burst(x, y, 18, 0, 0, TAU, 200, 600, 400, 1.4, 2.5, 6, 0.6, 1.1, 20, SH_SHARD, BLOOD_SHARD);
+        popText(x, y - 50, "雷爆!!", 34, 0x7a0c1c, 0, 0.9);
         shake = Math.max(shake, 12);
         flash = Math.max(flash, 0.4);
-        flashCol = 0xff3a50;
-        bloodNova(x, y, false);
+        flashCol = 0x8a1424;
+        bloodNova(x, y, false, true);
     }
 
     // ---------- 倒霉蘑菇 ----------
@@ -2246,7 +2269,7 @@ public final class Game {
         }
         if (type == I_BLOOD) {
             combo = 0;
-            skyCd = 0.3;
+            novaT = 0;
         }
         zapCd = 0;
         d.glide = d.glideK = d.fallK = 0;
@@ -2429,10 +2452,14 @@ public final class Game {
             if (m.dead) continue;
             double dx = wrapDx(d.x, m.x);
             if (Math.abs(dx) < m.w / 2 + R && Math.abs(cy - m.y) < m.h / 2 + R + (dragon ? 40 : 0)) {
-                killMonster(m);
-                m.vy = -520;
-                m.vx = (dx >= 0 ? -1 : 1) * rand(120, 220);
-                smashFx(m.x, m.y);
+                if (d.state == BLOOD) {
+                    powderMonster(m);
+                } else {
+                    killMonster(m);
+                    m.vy = -520;
+                    m.vx = (dx >= 0 ? -1 : 1) * rand(120, 220);
+                    smashFx(m.x, m.y);
+                }
                 sfx(Snd.SMASH);
             }
         }
@@ -2443,7 +2470,8 @@ public final class Game {
             double rr = h.r + R;
             if (dx * dx + dy * dy < rr * rr) {
                 holePool.add(holes.remove(i));
-                smashFx(h.x, h.y);
+                if (d.state == BLOOD) powderHole(h);
+                else smashFx(h.x, h.y);
                 sfx(Snd.SMASH);
             }
         }
@@ -2594,6 +2622,10 @@ public final class Game {
 
         for (int i = monsters.size() - 1; i >= 0; i--) {
             Monster m = monsters.get(i);
+            if (m.gone) {
+                monPool.add(monsters.remove(i));
+                continue;
+            }
             m.t += dt;
             if (m.flash > 0) m.flash -= dt;
             if (m.dead) {
@@ -2701,7 +2733,7 @@ public final class Game {
         }
 
         // 特效：原地压缩（保持顺序），过期的放回对象池
-        int w = 0;
+        int w = 0, nd = 0;
         for (int i = 0, n = fx.size(); i < n; i++) {
             Fx f = fx.get(i);
             boolean alive = true;
@@ -2750,6 +2782,10 @@ public final class Game {
                         f.y += f.vy * dt;
                         break;
                     }
+                    case Fx.DUST:
+                        f.x += f.vx * dt;
+                        f.y += f.vy * dt;
+                        break;
                     case Fx.FIRE:
                     case Fx.STREAK:
                         f.vy *= Math.exp(-1.2 * dt);
@@ -2761,10 +2797,13 @@ public final class Game {
                 }
                 if (f.life <= 0) alive = false;
             }
-            if (alive) fx.set(w++, f);
-            else fxPool.add(f);
+            if (alive) {
+                if (f.k == Fx.DUST) nd++;
+                fx.set(w++, f);
+            } else fxPool.add(f);
         }
         for (int i = fx.size() - 1; i >= w; i--) fx.remove(i);
+        dustN = nd;
 
         for (int i = sparks.size() - 1; i >= 0; i--) {
             Spark s = sparks.get(i);

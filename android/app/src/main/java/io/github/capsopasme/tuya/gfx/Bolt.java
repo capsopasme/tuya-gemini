@@ -68,7 +68,7 @@ final class Bolt {
     }
 
     /** 血铠配色 */
-    static final int GLOW = 0xff1e3c, MID = 0xff3a52, CORE = 0xfff4f6;
+    static final int GLOW = 0x9a0c20, MID = 0xd02a44, CORE = 0xffe8ec;
 
     static void blood(Pen p, float x0, float y0, float x1, float y1, float w, float al, float seed, float clock) {
         draw(p, x0, y0, x1, y1, w, al, seed, clock, GLOW, MID, CORE);

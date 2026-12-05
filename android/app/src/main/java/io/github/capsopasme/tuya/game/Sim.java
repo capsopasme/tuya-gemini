@@ -185,7 +185,7 @@ public final class Sim {
         double y0 = g.dd.y;
         Fly f = new Fly();
         double top = y0;
-        for (int i = 0; i < 120 * 8; i++) {
+        for (int i = 0; i < 120 * 10; i++) {
             g.update(DT, 0);
             g.nEvents = 0;
             if (f.st < 0 && g.dd.state != Hero.NORMAL) f.st = g.dd.state;
@@ -600,9 +600,17 @@ public final class Sim {
         }
         g.holes.add(new Hole(40, -1200, 28));
         double y0 = g.dd.y;
+        double hoverDy = 0;
+        int dustMax = 0;
+        boolean dustSeen = false;
         for (int i = 0; i < 120 * 2; i++) {
             g.update(DT, Math.sin(i * 0.05));
             g.nEvents = 0;
+            if (i == (int) (C.BLOOD_HOVER * 120) - 2) hoverDy = y0 - g.dd.y;
+            int nd = 0;
+            for (int k = 0; k < g.fx.size(); k++) if (g.fx.get(k).k == Fx.DUST) nd++;
+            dustMax = Math.max(dustMax, nd);
+            if (nd > 0) dustSeen = true;
             if (g.dd.state != Hero.BLOOD) break;
         }
         int deadP = 0, deadM = 0, passed = 0;
@@ -618,8 +626,36 @@ public final class Sim {
         if (deadM < mons - 1) fails.add("暗红血铠没有劈碎沿途的怪物：" + deadM + "/" + mons);
         if (!g.holes.isEmpty()) fails.add("暗红血铠没有劈碎沿途的黑洞");
         if (g.lives != 1) fails.add("被劈碎的平台上的生命果实应该顺手收走");
-        if (g.debris.isEmpty()) fails.add("平台被劈碎后应该有碎片");
+        System.out.printf(Locale.ROOT, "披甲悬停 %.0f px；墨粉特效同屏最多 %d 团（上限 %d）%n", hoverDy, dustMax, Game.DUST_MAX);
+        if (!dustSeen) fails.add("平台、怪物化灰后应该有墨粉特效");
+        if (dustMax > Game.DUST_MAX) fails.add("墨粉特效超过同屏上限：" + dustMax);
+        if (hoverDy > 150) fails.add("披甲后应该先悬停一下再冲出去：0.3 秒就飞了 " + hoverDy);
+        if (g.debris.size() > 0) fails.add("血遁里平台应该化作墨粉，不该有碎片");
         if (y0 - g.dd.y < 3000) fails.add("血遁飞得太慢");
+
+        // 散去时：屏幕上方更远处（前方一段距离内）的怪物和黑洞被电成粉末
+        Game ge = bare(61);
+        ge.dd.x = 160;
+        ge.dd.y = ge.dd.prevY = 500;
+        ge.debugGive(I_BLOOD);
+        Monster far = null;
+        Hole farHole = null;
+        boolean placed = false;
+        for (int i = 0; i < 120 * 14; i++) {
+            ge.update(DT, 0);
+            ge.nEvents = 0;
+            if (!placed && ge.dd.state == Hero.BLOOD && C.BLOOD_T - ge.dd.stateT < 0.15) {
+                far = ge.makeMonster(M_FLYER, 160, ge.camY - 900);
+                far.vx = 0;
+                ge.monsters.add(far);
+                farHole = new Hole(100, ge.camY - 760, 28);
+                ge.holes.add(farHole);
+                placed = true;
+            }
+            if (placed && ge.dd.state != Hero.BLOOD) break;
+        }
+        if (!placed || far == null || !far.dead || !far.gone) fails.add("血遁散去时前方的怪物应该被电成粉末");
+        if (ge.holes.contains(farHole)) fails.add("血遁散去时前方的黑洞应该被电成粉末");
 
         // 真实关卡里：血遁结束后机器人能接着往上爬（脚下的路没被劈光），10 个种子
         int ok = 0;

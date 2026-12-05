@@ -219,8 +219,8 @@ public final class HeroArt {
     // ---------- 静态路径与渐变缓存 ----------
     private RadialGradient wingGlowGold, wingGlowDark, octoGlow, octoCrownGrad;
     private final RadialGradient[] shieldGrad = new RadialGradient[7];
-    private static final int[] SHIELD_EDGE = {0x73ffe278, 0x73a050ff, 0x80ff6e96, 0x80ff6a2a, 0x80a8d0ff, 0x8046e6d8, 0x8cd0102e};
-    private static final int[] SHIELD_DASH = {0xe6f0be32, 0xf2be82ff, 0xf2ff7aa0, 0xf2ffb04a, 0xf2e8f4ff, 0xf27ef7ee, 0xf2ff5a6e};
+    private static final int[] SHIELD_EDGE = {0x73ffe278, 0x73a050ff, 0x80ff6e96, 0x80ff6a2a, 0x80a8d0ff, 0x8046e6d8, 0x8c9a0c20};
+    private static final int[] SHIELD_DASH = {0xe6f0be32, 0xf2be82ff, 0xf2ff7aa0, 0xf2ffb04a, 0xf2e8f4ff, 0xf27ef7ee, 0xf2d02a44};
     private static Path darkWingRing, darkWingTicks, shieldDashPath, octoCapPath, propCapPath, deadStarPath;
 
     private static void initStaticPaths() {
@@ -299,17 +299,19 @@ public final class HeroArt {
 
         float lenK = 0.3f + 0.7f * open;
         float slow = left < 0.8f ? clamp(left / 0.8f, 0, 1) : 1;
+        Art.armLag = clamp((float) d.vx / 320f, -1, 1) * 0.42f; // 左右移动时触手被水流拖着往反方向甩
         c.save();
         c.translate(0, g.by + 8 * g.syB);
         c.scale(lenK, lenK);
         for (int i = 0; i < HERO_ARM.length; i++) {
             float[] src = HERO_ARM[i], a = armCfg;
             System.arraycopy(src, 0, a, 0, 8);
-            a[0] = src[0] * g.sxB / lenK;
+            a[0] = src[0] * g.sxB / lenK * (1 - 0.4f * pk); // 喷水时六条触手的根往中间并拢
             a[1] = src[1] - 8;
             a[2] = src[2] * (0.75f + 0.25f * slow);
             Art.octoArm(p, a, t, ph, pk, false);
         }
+        Art.armLag = 0;
         c.restore();
     }
 
@@ -320,11 +322,7 @@ public final class HeroArt {
 
     /** “快收慢张”：0 = 完全张开，1 = 猛地收拢喷水 */
     static float octoStroke(float ph) {
-        float u = (float) ((ph / TAU) % 1);
-        if (u < 0) u += 1;
-        // 前 28% 时间快速收拢，剩下的时间慢慢张开
-        float k = u < 0.28f ? u / 0.28f : 1 - (u - 0.28f) / 0.72f;
-        return k * k * (3 - 2 * k);
+        return Art.octoStroke(ph);
     }
 
     /** 章鱼之力（前景）：扣在头顶手臂上的章鱼灵冠 + 绕身漂浮的海蓝水泡 */
@@ -603,6 +601,12 @@ public final class HeroArt {
         float topY = g.top[1] - ARM_TIP - OUT_W;
         xf(d, g);
         if (hasLean) c.concat(lean);
+        if (st == Hero.OCTOPUS) {
+            // 游姿：喷水的一瞬间身体被推着往前（上）蹿、被挤得又窄又长；张开滑行时慢慢回落、鼓成圆的
+            float pk = octoStroke(octoPhase(d)), op = clamp((float) d.stateT / 0.22f, 0, 1);
+            c.translate(0, -7 * (pk - 0.3f) * op);
+            c.scale(1 + 0.05f * op - 0.17f * pk * op, 1 - 0.04f * op + 0.15f * pk * op, 0, by);
+        }
 
         if (Hero.winged(st)) wings(d, g, st == Hero.DARKWINGS);
         if (st == Hero.OCTOPUS) octopusBack(d, g);

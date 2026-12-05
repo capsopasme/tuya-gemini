@@ -286,6 +286,9 @@ public final class Scene {
                 if (fy < top - 120 || fy > bot + 120) continue;
             } else if (k == Fx.BEAM) {
                 if (fy < top || fy - (float) f.h > bot) continue;
+            } else if (k == Fx.DUST) {
+                float pad = (float) f.R + 20;
+                if (fy < top - pad || fy > bot + pad) continue;
             } else if (k == Fx.BOLT) {
                 float y1 = (float) f.a1;
                 if (Math.max(fy, y1) < top - 40 || Math.min(fy, y1) > bot + 40) continue;
@@ -425,6 +428,9 @@ public final class Scene {
                             (float) f.ph, (float) clock);
                     break;
                 }
+                case Fx.DUST:
+                    dust(f, al, u, fx, fy);
+                    break;
                 case Fx.STREAK:
                     p.ga = 1;
                     p.line(fx, fy, fx - (float) f.vx * 0.06f, fy - (float) f.vy * 0.06f, Pen.rgba(0xffffff, al * 0.85f), 2);
@@ -451,6 +457,76 @@ public final class Scene {
         p.ga = 1;
     }
 
+    // ---------- 暗红墨粉 ----------
+    // 一个 Fx 程序化画出 n 粒：先“电白”一下变成暗红剪影，再一粒一粒脱落、打着旋飘散、缩小、淡掉。
+    // 每粒的位置 / 释放时刻 / 颜色都由 (种子, 序号) 的整数哈希算出，不存状态、不分配对象；
+    // 一粒只有一次 drawCircle，外加一张软边墨晕（缓存渐变）。同屏最多 Game.DUST_MAX 团。
+    private static final int[] DUST_RGB = {0x1a0206, 0x2e050c, 0x4a0812, 0x6a0c18, 0x8a1424};
+
+    private static int ih(int a, int b) {
+        int x = a * 0x9E3779B1 + b * 0x85EBCA6B;
+        x ^= x >>> 15;
+        x *= 0x2C1B3C6D;
+        x ^= x >>> 12;
+        x *= 0x297A2D39;
+        x ^= x >>> 15;
+        return x;
+    }
+
+    void dust(Fx f, float al, float u, float cx, float cy) {
+        Pen p = pen;
+        p.ga = 1;
+        // 时间归一到 0.85 秒的标准节奏（寿命短的墨粉整体加快）
+        float age = u * 0.85f;
+        float w = (float) f.w, h = (float) f.h, spd = (float) f.size;
+        int n = f.n, seed = (int) f.ph;
+        boolean disc = f.shape == 1;
+        // 洇开的墨晕
+        float wr = Math.max(w, h) * (0.55f + 0.9f * (float) Math.sqrt(u)) + 8;
+        RadialGradient gl = Grad.glow(0x6a0c1a);
+        Grad.place(gl, cx, cy, wr, wr);
+        p.circleShader(cx, cy, wr, gl, 0.3f * al * Math.min(1, u / 0.08f + 0.35f));
+        // 刚触发的 0.08 秒：整件物体先电白一下，再变成暗红剪影
+        if (age < 0.08f) {
+            int col = age < 0.03f ? 0xffffe8ec : 0xff4a0812;
+            float k = 1 - age / 0.08f;
+            if (disc) p.circle(cx, cy, w * 0.42f, Pen.rgba(col, 0.45f + 0.5f * k));
+            else p.rr(cx - w * 0.42f, cy - h * 0.42f, w * 0.84f, h * 0.84f, Math.min(w, h) * 0.3f, Pen.rgba(col, 0.45f + 0.5f * k));
+        }
+        for (int i = 0; i < n; i++) {
+            int hh = ih(seed, i);
+            float a = (hh & 255) * (1f / 255), b = ((hh >> 8) & 255) * (1f / 255), c2 = ((hh >> 16) & 255) * (1f / 255), e = ((hh >>> 24) & 255) * (1f / 255);
+            float gx, gy;
+            if (disc) {
+                float ang = a * TAU, rr = (float) Math.sqrt(b) * w * 0.5f;
+                gx = cx + (float) Math.cos(ang) * rr;
+                gy = cy + (float) Math.sin(ang) * rr;
+            } else {
+                gx = cx + ((i + 0.5f) / n - 0.5f) * w + (a - 0.5f) * 3;
+                gy = cy + (b - 0.5f) * h * 0.9f;
+            }
+            float r0 = 1.5f + 2.5f * e;
+            float s = age - (0.02f + 0.28f * c2);
+            int rgb = DUST_RGB[(hh >>> 11) % 5];
+            if (s <= 0) {
+                p.circle(gx, gy, r0, Pen.rgba(rgb, 0.95f));
+                continue;
+            }
+            float k = s * 2f;
+            if (k >= 1) continue;
+            // 往外飘：圆盘朝四周，方块朝上方偏一点的扇面；速度快速衰减，再加一点旋飘和上浮
+            float dir = disc ? (float) Math.atan2(gy - cy, gx - cx) + (a - 0.5f) * 0.6f : -1.5708f + (a - 0.5f) * 2.4f;
+            float sp = (50 + 170 * b) * spd;
+            float dist = sp * (1 - (float) Math.exp(-3.2f * s)) * (1f / 3.2f);
+            float wob = (float) Math.sin(s * 11 + a * 6.2832f) * 5 * k;
+            float px = gx + (float) Math.cos(dir) * dist + wob;
+            float py = gy + (float) Math.sin(dir) * dist - 14 * s;
+            float alpha = (1 - k) * (1 - k);
+            boolean ember = e > 0.88f && k < 0.5f;
+            p.circle(px, py, r0 * (1 - 0.5f * k) * (ember ? 0.8f : 1), Pen.rgba(ember ? 0xc01a30 : rgb, 0.95f * alpha));
+        }
+    }
+
     void speedLines(Hero d, float x, float y) {
         float k = clamp(((float) -d.vy - 650) / 450, 0, 1);
         if (k <= 0 || d.state == Hero.DEAD) return;
@@ -463,7 +539,7 @@ public final class Scene {
         double t = clock * (dragon ? 2600 : dark ? 2100 : wings ? 1600 : octo ? 1400 : 1100);
         int n = dragon ? 19 : dark ? 13 : wings ? 11 : octo ? 9 : 7;
         float span = dragon ? 15 : wings ? 12 : octo ? 11 : 13 * HeroArt.HS;
-        int col = blood ? 0xb0102a : dragon ? 0xff5a1e : cloak ? 0x3a4a8c : dark ? 0x8c46e6 : wings ? 0xc89628 : octo ? 0x2ab8c4 : 0x466e6e;
+        int col = blood ? 0x6a0c18 : dragon ? 0xff5a1e : cloak ? 0x3a4a8c : dark ? 0x8c46e6 : wings ? 0xc89628 : octo ? 0x2ab8c4 : 0x466e6e;
         if (dragon) y += 20;
         for (int i = 0; i < n; i++) {
             float lx = x + (i - (n - 1) / 2f) * span + (float) Math.sin(i * 12.9) * 4;
@@ -739,11 +815,11 @@ public final class Scene {
     }
 
     // ---------- 血遁连击 ----------
-    private static final char[] COMBO_HEAD = {'雷', '击', ' ', '×'};
+    private static final char[] COMBO_HEAD = {'湮', '灭', ' ', '×'};
     private final char[] comboBuf = new char[16];
     private int comboLen, comboShown = -1;
 
-    /** 血遁连击数：屏幕上方一个越来越大、越来越亮的“雷击 ×N”，每加一下弹一下，随画面一起抖 */
+    /** 血遁连击数：屏幕上方一个越来越大、越来越亮的“湮灭 ×N”，每加一下弹一下，随画面一起抖 */
     void combo(Canvas c, Game g, boolean active, float sh) {
         Pen p = pen;
         int n = g.combo;
@@ -766,13 +842,13 @@ public final class Scene {
         float fade = active ? 1 : clamp(1 - (ct - 0.9f) / 0.7f, 0, 1);
         if (fade <= 0) return;
         float pop = 1 + 0.45f * (float) Math.exp(-ct * 13);
-        int col = n < 30 ? 0xffd0142e : n < 80 ? 0xffff3a52 : 0xffff8a9a;
+        int col = n < 30 ? 0xff8a1020 : n < 80 ? 0xffb01c30 : 0xffe0405a;
         float size = 21 + Math.min(11, n / 10f);
         float x = v.W / 2 + (float) Math.sin(clock * 83) * sh * 0.6f, y = BAR_H + 44 + (float) Math.cos(clock * 71) * sh * 0.5f;
         float ga0 = p.ga;
         p.ga = fade;
         if (n >= 40) {
-            RadialGradient gl = Grad.glow(0xff2a40);
+            RadialGradient gl = Grad.glow(0x8a1424);
             float r = 48 + Math.min(40, n * 0.3f);
             Grad.place(gl, x, y, r, r * 0.5f);
             p.ovalShader(x, y, r, r * 0.5f, gl, 0.35f + 0.25f * (float) Math.exp(-ct * 8));
@@ -800,9 +876,9 @@ public final class Scene {
             heatL = Grad.linear(0, 0, 1, 0, 0x99ff4a1e, 0x00ff4a1e);
             heatR = Grad.linear(0, 0, -1, 0, 0x99ff4a1e, 0x00ff4a1e);
             heatB = Grad.linear(0, 0, 0, -1, 0x80ff6a1e, 0x00ff6a1e);
-            bloodL = Grad.linear(0, 0, 1, 0, new int[]{0xb3500818, 0x55b0102a, 0x00b0102a}, new float[]{0, 0.35f, 1});
-            bloodR = Grad.linear(0, 0, -1, 0, new int[]{0xb3500818, 0x55b0102a, 0x00b0102a}, new float[]{0, 0.35f, 1});
-            bloodB = Grad.linear(0, 0, 0, -1, 0x99500818, 0x00b0102a);
+            bloodL = Grad.linear(0, 0, 1, 0, new int[]{0xb3300610, 0x55700a1c, 0x00700a1c}, new float[]{0, 0.35f, 1});
+            bloodR = Grad.linear(0, 0, -1, 0, new int[]{0xb3300610, 0x55700a1c, 0x00700a1c}, new float[]{0, 0.35f, 1});
+            bloodB = Grad.linear(0, 0, 0, -1, 0x99300610, 0x00700a1c);
         }
         LinearGradient gl = blood ? bloodL : heatL, gr = blood ? bloodR : heatR, gb = blood ? bloodB : heatB;
         Grad.place(gl, v.x0, 0, w, 1);
@@ -887,7 +963,7 @@ public final class Scene {
         float heroLookX = (float) d.x, heroLookY = (float) (d.y - 24 * C.HERO);
         for (int i = 0, n = g.monsters.size(); i < n; i++) {
             Monster m = g.monsters.get(i);
-            if (m.y > top - 40 && m.y < bot + 40) Art.monster(p, m, ix(m.px, m.x, a), ix(m.py, m.y, a), heroLookX, heroLookY);
+            if (!m.gone && m.y > top - 40 && m.y < bot + 40) Art.monster(p, m, ix(m.px, m.x, a), ix(m.py, m.y, a), heroLookX, heroLookY);
         }
         for (int i = 0, n = g.debris.size(); i < n; i++) {
             Debris q = g.debris.get(i);
@@ -916,7 +992,7 @@ public final class Scene {
         double now = g.t - (1 - a) * (1.0 / 120);
         if (CometArt.visible(g, d, now)) {
             boolean act = Hero.comet(d.state);
-            comet.draw(g, g.cometKind, act, ix(d.px, d.x, a), ix(d.py, d.y, a) - (float) C.CENTER, (float) d.vx, (float) d.vy, now, v.W, top, bot);
+            comet.draw(g, g.cometKind, act, act ? (float) d.stateT : 99f, ix(d.px, d.x, a), ix(d.py, d.y, a) - (float) C.CENTER, (float) d.vx, (float) d.vy, now, v.W, top, bot);
         }
         doodler(d, a);
         effects(c, g.fx, true, top, bot);

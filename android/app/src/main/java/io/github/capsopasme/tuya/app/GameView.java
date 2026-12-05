@@ -585,13 +585,19 @@ final class GameView extends View implements Choreographer.FrameCallback {
                 steps(C.CLOAK_T + 0.12);
                 break;
             case "blood":
-                // 披上暗红血铠的一瞬间（铠片被吸进来、雷暴炸开、身边的平台被劈碎）
+                // 披上暗红血铠：铠片被吸进来、一团浓墨聚起（墨爆前一刻）
                 fastForward(4);
                 game.debugGive(Entities.I_BLOOD);
-                steps(0.24);
+                steps(0.14);
+                break;
+            case "blood-burst":
+                // 墨爆之后：血魔弹出、墨团泼开、墨粉炸成一圈、身边的平台化灰
+                fastForward(4);
+                game.debugGive(Entities.I_BLOOD);
+                steps(0.3);
                 break;
             case "blood2": {
-                // 血遁中左右摆动：沿途的平台、怪物被雷电粉碎
+                // 血遁中左右摆动：沿途的平台、怪物化作暗红墨粉
                 fastForward(4);
                 game.debugGive(Entities.I_BLOOD);
                 for (int i = 0; i < (int) (1.6 / STEP); i++) game.update(STEP, Math.sin(i * STEP * 3.6));

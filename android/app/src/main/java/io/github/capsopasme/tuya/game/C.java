@@ -49,14 +49,17 @@ public final class C {
     public static final double DRAGON_BREATH_CD = 0.11; // 龙息火球的间隔
     public static final double DRAGON_CAM_FRAC = 0.42; // 飞龙时镜头把它放得更靠下，前方看得更远
     public static final double DRAGON_CAM_K = 40;
-    // 暗红血铠：与赤焰飞龙并列的顶级道具（约 8000 分）。化作暗红光遁，雷电粉碎沿途一切：怪物、黑洞、平台
+    // 暗红血铠：与赤焰飞龙并列的顶级道具（约 8000 分）。化作暗红光遁，沿途一切化作墨粉：怪物、黑洞、平台
     public static final double BLOOD_V = 2400;
-    public static final double BLOOD_T = 7.4;
+    public static final double BLOOD_T = 7.7;
     public static final double BLOOD_VX = 1.6;
     public static final double BLOOD_ACCEL = 1.4;
     public static final double BLOOD_SHIELD_T = 2.4;
-    public static final double BLOOD_REACH_UP = 190; // 光遁头上方这么远、下方 BLOOD_REACH_DOWN 以内的平台全部被劈碎
+    public static final double BLOOD_REACH_UP = 190; // 光遁头上方这么远、下方 BLOOD_REACH_DOWN 以内的平台全部化作墨粉
     public static final double BLOOD_REACH_DOWN = 60;
+    public static final double BLOOD_HOVER = 0.3; // 披甲后先悬停一下（血魔破墨而出），再冲出去
+    public static final double BLOOD_BURST = 0.2; // 铠片聚拢到墨爆的间隔（墨爆那一刻沿途清场）
+    public static final double BLOOD_AHEAD = 1100; // 散去时前方这么远以内的怪物、黑洞被电成粉末
     public static final double BLOOD_SAFE_T = 0.8; // 最后这么多秒不再劈平台（落回来时脚下还有路）
     // 随机宝箱：打开后随机得到一件史诗级道具，或者生命 -1
     public static final double CHEST_CURSE_P = 0.3;

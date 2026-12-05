@@ -70,6 +70,7 @@ public final class Entities {
         public double x, y, x0, y0, t, flash, vx, vy, rot, w, h, amp, sp, px, py;
         public int hp;
         public boolean dead;
+        public boolean gone; // 已化作墨粉：不再绘制，下一步就回收
     }
 
     public static final class Hole {

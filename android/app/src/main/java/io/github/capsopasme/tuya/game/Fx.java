@@ -4,7 +4,8 @@ package io.github.capsopasme.tuya.game;
 public final class Fx {
     public static final int PUFF = 0, RING = 1, SHOCK = 2, PART = 3, GLOW = 4, BEAM = 5, RAYS = 6, TEXT = 7,
             GHOST = 8, FEATHER = 9, SPIRAL = 10, FIRE = 11, STREAK = 12, INK = 13,
-            BOLT = 14; // 闪电：从 (x, y) 劈到 (a0, a1)，ph 是形状种子，w 是粗细
+            BOLT = 14, // 闪电：从 (x, y) 劈到 (a0, a1)，ph 是形状种子，w 是粗细
+            DUST = 15; // 暗红墨粉：一个对象程序化画出 n 粒（w×h 的方块或圆盘里逐粒散开），ph = 种子，size = 散开速度倍数
     // 粒子形状
     public static final int S_DOT = 0, S_STAR = 1, S_FIRE = 2, S_HEART = 3, S_LEAF = 4, S_SHARD = 5;
 
@@ -27,6 +28,6 @@ public final class Fx {
     }
 
     public static boolean front(int k) {
-        return k == RAYS || k == PART || k == FIRE || k == STREAK || k == TEXT || k == BOLT;
+        return k == RAYS || k == PART || k == FIRE || k == STREAK || k == TEXT || k == BOLT || k == DUST;
     }
 }
