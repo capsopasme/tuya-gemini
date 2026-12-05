@@ -49,6 +49,17 @@ public final class C {
     public static final double DRAGON_BREATH_CD = 0.11; // 龙息火球的间隔
     public static final double DRAGON_CAM_FRAC = 0.42; // 飞龙时镜头把它放得更靠下，前方看得更远
     public static final double DRAGON_CAM_K = 40;
+    // 暗红血铠：与赤焰飞龙并列的顶级道具（约 8000 分）。化作暗红光遁，雷电粉碎沿途一切：怪物、黑洞、平台
+    public static final double BLOOD_V = 2400;
+    public static final double BLOOD_T = 7.4;
+    public static final double BLOOD_VX = 1.6;
+    public static final double BLOOD_ACCEL = 1.4;
+    public static final double BLOOD_SHIELD_T = 2.4;
+    public static final double BLOOD_REACH_UP = 190; // 光遁头上方这么远、下方 BLOOD_REACH_DOWN 以内的平台全部被劈碎
+    public static final double BLOOD_REACH_DOWN = 60;
+    public static final double BLOOD_SAFE_T = 0.8; // 最后这么多秒不再劈平台（落回来时脚下还有路）
+    // 随机宝箱：打开后随机得到一件史诗级道具，或者生命 -1
+    public static final double CHEST_CURSE_P = 0.3;
     public static final double REVIVE_V = 1500; // 生命果实复活：从屏幕底下被弹回来的速度
     public static final double REVIVE_SHIELD_T = 2.6;
     public static final int MAX_LIVES = 9;
@@ -75,6 +86,8 @@ public final class C {
     // 畅快模式：每种道具 {出现所需分数, 每块可放道具的平台上出现的概率}
     public static final double[] CHILL_DRAGON = {3500, 0.006};
     public static final double[] CHILL_CLOAK = {3000, 0.007};
+    public static final double[] CHILL_BLOOD = {3500, 0.006};
+    public static final double[] CHILL_CHEST = {1000, 0.007};
     public static final double[] CHILL_LIFE = {1200, 0.002};
     public static final double[] CHILL_LUCK = {400, 0.008};
     public static final double[] CHILL_DARK = {2500, 0.008};

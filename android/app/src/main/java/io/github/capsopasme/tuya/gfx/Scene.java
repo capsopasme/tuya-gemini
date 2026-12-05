@@ -73,6 +73,10 @@ public final class Scene {
         Art.luckItem(p, x, y, t);
         Art.potionItem(p, x, y, t);
         Art.cloakItem(p, x, y, t);
+        Art.bloodItem(p, x, y, t);
+        Art.chestItem(p, x, y, t);
+        Art.debris(p, x, y, 18, 14, 0.3f, Entities.P_MOVING, 0.8f);
+        Bolt.blood(p, x - 40, y - 40, x + 40, y + 40, 2, 1, 1.7f, t);
         Art.hole(p, x, y, 28, t);
         tmpMon.kind = Entities.M_OCTO;
         tmpMon.t = t;
@@ -98,6 +102,10 @@ public final class Scene {
             h.shieldKind = Hero.SHIELD_OCTO;
             heroAt(h, x, y);
         }
+        h.state = Hero.NORMAL;
+        h.shield = 1;
+        h.shieldKind = Hero.SHIELD_BLOOD;
+        heroAt(h, x, y);
         hero.use3d = u3;
         c.restore();
         p.ga = ga0;
@@ -192,6 +200,14 @@ public final class Scene {
             Art.cloakItem(pen, x, y, t);
             return;
         }
+        if (it.type == Entities.I_BLOOD) {
+            Art.bloodItem(pen, x, y, t);
+            return;
+        }
+        if (it.type == Entities.I_CHEST) {
+            Art.chestItem(pen, x, y, t);
+            return;
+        }
         if (!it.fired) {
             float bob = it.type == Entities.I_PROP ? (float) Math.sin(platX * 0.05f + t * 3) * 1.2f : 0;
             pen.bmp.setAlpha(Pen.clamp255(pen.ga));
@@ -212,7 +228,7 @@ public final class Scene {
     }
 
     void doodler(Hero d, float a) {
-        if (d.state == Hero.GONE || d.state == Hero.CLOAK) return;
+        if (d.state == Hero.GONE || Hero.comet(d.state)) return;
         float x = ix(d.px, d.x, a), y = ix(d.py, d.y, a);
         heroAt(d, x, y);
         if (d.state != Hero.BLACKHOLE && d.state != Hero.ABDUCTED) {
@@ -256,6 +272,9 @@ public final class Scene {
                 if (fy < top - 120 || fy > bot + 120) continue;
             } else if (k == Fx.BEAM) {
                 if (fy < top || fy - (float) f.h > bot) continue;
+            } else if (k == Fx.BOLT) {
+                float y1 = (float) f.a1;
+                if (Math.max(fy, y1) < top - 40 || Math.min(fy, y1) > bot + 40) continue;
             } else {
                 float pad = (float) Math.max(f.r, f.R) * 2.2f + 24;
                 if (fy < top - pad || fy > bot + pad) continue;
@@ -384,6 +403,14 @@ public final class Scene {
                     p.ga = Math.min(1, al * 1.8f);
                     p.circle(fx, fy, (float) f.r * (0.35f + 0.65f * al), al > 0.66f ? 0xffffdf4d : al > 0.33f ? 0xffff9f2e : 0xffff6a3d);
                     break;
+                case Fx.BOLT: {
+                    // 闪电：亮一下就消失，中间噼啪闪两下
+                    p.ga = 1;
+                    float fl = 0.65f + 0.35f * Bolt.hash((float) f.ph, (float) Math.floor(clock * 30));
+                    Bolt.blood(p, fx, fy, (float) f.a0, (float) f.a1, (float) f.w * (0.55f + 0.45f * al), Math.min(1, al * 1.6f) * fl,
+                            (float) f.ph, (float) clock);
+                    break;
+                }
                 case Fx.STREAK:
                     p.ga = 1;
                     p.line(fx, fy, fx - (float) f.vx * 0.06f, fy - (float) f.vy * 0.06f, Pen.rgba(0xffffff, al * 0.85f), 2);
@@ -413,7 +440,8 @@ public final class Scene {
     void speedLines(Hero d, float x, float y) {
         float k = clamp(((float) -d.vy - 650) / 450, 0, 1);
         if (k <= 0 || d.state == Hero.DEAD) return;
-        boolean dragon = d.state == Hero.DRAGON;
+        boolean blood = d.state == Hero.BLOOD;
+        boolean dragon = d.state == Hero.DRAGON || blood;
         boolean cloak = d.state == Hero.CLOAK;
         boolean octo = d.state == Hero.OCTOPUS;
         boolean dark = d.state == Hero.DARKWINGS || cloak;
@@ -421,7 +449,7 @@ public final class Scene {
         double t = clock * (dragon ? 2600 : dark ? 2100 : wings ? 1600 : octo ? 1400 : 1100);
         int n = dragon ? 19 : dark ? 13 : wings ? 11 : octo ? 9 : 7;
         float span = dragon ? 15 : wings ? 12 : octo ? 11 : 13 * HeroArt.HS;
-        int col = dragon ? 0xff5a1e : cloak ? 0x3a4a8c : dark ? 0x8c46e6 : wings ? 0xc89628 : octo ? 0x2ab8c4 : 0x466e6e;
+        int col = blood ? 0xb0102a : dragon ? 0xff5a1e : cloak ? 0x3a4a8c : dark ? 0x8c46e6 : wings ? 0xc89628 : octo ? 0x2ab8c4 : 0x466e6e;
         if (dragon) y += 20;
         for (int i = 0; i < n; i++) {
             float lx = x + (i - (n - 1) / 2f) * span + (float) Math.sin(i * 12.9) * 4;
@@ -652,29 +680,34 @@ public final class Scene {
         p.circle(x, y, 2.4f, 0xfffff8e0);
     }
 
-    private LinearGradient heatL, heatR, heatB;
+    private LinearGradient heatL, heatR, heatB, bloodL, bloodR, bloodB;
 
-    /** 飞龙时屏幕两侧和底部烧起来的热浪边 */
-    void heat(Canvas c, float st, float left) {
+    /** 飞龙时屏幕两侧和底部烧起来的热浪边；血遁时换成暗红色、随雷光一明一暗地跳 */
+    void heat(Canvas c, float st, float left, boolean blood) {
         Pen p = pen;
         float k = Math.min(1, st / 0.3f) * Math.min(1, Math.max(0, left) / 0.6f);
         if (k <= 0) return;
-        float a = k * (0.75f + 0.25f * (float) Math.sin(clock * 9));
-        float w = 34;
+        float a = blood ? k * (0.6f + 0.4f * Bolt.hash(3.1f, (float) Math.floor(clock * 14)))
+                : k * (0.75f + 0.25f * (float) Math.sin(clock * 9));
+        float w = blood ? 40 : 34;
         if (heatL == null) {
             heatL = Grad.linear(0, 0, 1, 0, 0x99ff4a1e, 0x00ff4a1e);
             heatR = Grad.linear(0, 0, -1, 0, 0x99ff4a1e, 0x00ff4a1e);
             heatB = Grad.linear(0, 0, 0, -1, 0x80ff6a1e, 0x00ff6a1e);
+            bloodL = Grad.linear(0, 0, 1, 0, new int[]{0xb3500818, 0x55b0102a, 0x00b0102a}, new float[]{0, 0.35f, 1});
+            bloodR = Grad.linear(0, 0, -1, 0, new int[]{0xb3500818, 0x55b0102a, 0x00b0102a}, new float[]{0, 0.35f, 1});
+            bloodB = Grad.linear(0, 0, 0, -1, 0x99500818, 0x00b0102a);
         }
-        Grad.place(heatL, v.x0, 0, w, 1);
-        p.shade.setShader(heatL);
+        LinearGradient gl = blood ? bloodL : heatL, gr = blood ? bloodR : heatR, gb = blood ? bloodB : heatB;
+        Grad.place(gl, v.x0, 0, w, 1);
+        p.shade.setShader(gl);
         p.shade.setAlpha(Pen.clamp255(a));
         c.drawRect(v.x0, v.y0, v.x0 + w, v.y1, p.shade);
-        Grad.place(heatR, v.x1, 0, w, 1);
-        p.shade.setShader(heatR);
+        Grad.place(gr, v.x1, 0, w, 1);
+        p.shade.setShader(gr);
         c.drawRect(v.x1 - w, v.y0, v.x1, v.y1, p.shade);
-        Grad.place(heatB, 0, v.y1, 1, 60);
-        p.shade.setShader(heatB);
+        Grad.place(gb, 0, v.y1, 1, 60);
+        p.shade.setShader(gb);
         c.drawRect(v.x0, v.y1 - 60, v.x1, v.y1, p.shade);
     }
 
@@ -742,7 +775,7 @@ public final class Scene {
         }
         for (int i = 0, n = g.debris.size(); i < n; i++) {
             Debris q = g.debris.get(i);
-            if (q.y > top - 40 && q.y < bot + 40) Art.debris(p, (float) q.x, (float) q.y, (float) q.w, (float) q.h, (float) q.rot);
+            if (q.y > top - 40 && q.y < bot + 40) Art.debris(p, (float) q.x, (float) q.y, (float) q.w, (float) q.h, (float) q.rot, q.type, (float) q.hot);
         }
         p.bmp.setAlpha(255);
         for (int i = 0, n = g.bullets.size(); i < n; i++) {
@@ -766,13 +799,14 @@ public final class Scene {
         // 暗夜斗篷：水墨彗星的尾迹和彗星头（结束后尾迹原地淡掉）
         double now = g.t - (1 - a) * (1.0 / 120);
         if (CometArt.visible(g, d, now)) {
-            boolean act = d.state == Hero.CLOAK;
-            comet.draw(g, act, ix(d.px, d.x, a), ix(d.py, d.y, a) - (float) C.CENTER, (float) d.vx, (float) d.vy, now, v.W, top, bot);
+            boolean act = Hero.comet(d.state);
+            comet.draw(g, g.cometKind, act, ix(d.px, d.x, a), ix(d.py, d.y, a) - (float) C.CENTER, (float) d.vx, (float) d.vy, now, v.W, top, bot);
         }
         doodler(d, a);
         effects(c, g.fx, true, top, bot);
         c.restore();
-        if (d.state == Hero.DRAGON) heat(c, (float) d.stateT, (float) (C.DRAGON_T - d.stateT));
+        if (d.state == Hero.DRAGON) heat(c, (float) d.stateT, (float) (C.DRAGON_T - d.stateT), false);
+        else if (d.state == Hero.BLOOD) heat(c, (float) d.stateT, (float) (C.BLOOD_T - d.stateT), true);
         if (!frozen && g.flash > 0.004) p.rectFill(v.x0, v.y0, v.x1 - v.x0, v.y1 - v.y0, Pen.rgba(g.flashCol, clamp((float) g.flash, 0, 1)));
         letterbox(c);
         hud(c, shownScore, g);

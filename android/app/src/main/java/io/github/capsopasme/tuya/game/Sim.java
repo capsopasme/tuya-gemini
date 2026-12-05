@@ -18,10 +18,11 @@ import java.util.Locale;
  */
 public final class Sim {
     static final double DT = 1.0 / 120;
-    static final String[] STATES = {"normal", "propeller", "jetpack", "wings", "darkwings", "dead", "blackhole", "abducted", "fell", "gone", "dragon", "cloak", "octopus"};
+    static final String[] STATES = {"normal", "propeller", "jetpack", "wings", "darkwings", "dead", "blackhole", "abducted", "fell", "gone", "dragon", "cloak", "octopus", "blood"};
     static final String[] SND = {"jump", "spring", "tramp", "break", "shoot", "hit", "mdie", "stomp", "pickup", "prop", "jet", "wings",
             "darkwings", "darkflap", "flap", "smash", "fall", "hole", "abduct", "over", "click",
-            "life", "revive", "luck", "dragon", "dragonflap", "fireball", "boom", "cloak", "whoosh", "octopus", "octojet"};
+            "life", "revive", "luck", "dragon", "dragonflap", "fireball", "boom", "cloak", "whoosh", "octopus", "octojet",
+            "blood", "zap", "thunder", "chest", "curse"};
 
     public static void main(String[] args) {
         if (args.length > 0 && args[0].equals("trace")) {
@@ -536,8 +537,8 @@ public final class Sim {
 
         // 幸运果实：时长 12.5 秒下运气大幅增强，传说道具应翻十几倍，基础道具压到极低
         int[] normal = itemCounts(false), lucky = itemCounts(true);
-        int legN = normal[I_WINGS] + normal[I_DARK] + normal[I_CLOAK] + normal[I_DRAGON];
-        int legL = lucky[I_WINGS] + lucky[I_DARK] + lucky[I_CLOAK] + lucky[I_DRAGON];
+        int legN = normal[I_WINGS] + normal[I_DARK] + normal[I_CLOAK] + normal[I_DRAGON] + normal[I_BLOOD];
+        int legL = lucky[I_WINGS] + lucky[I_DARK] + lucky[I_CLOAK] + lucky[I_DRAGON] + lucky[I_BLOOD];
         int basN = normal[I_SPRING] + normal[I_TRAMP] + normal[I_PROP], basL = lucky[I_SPRING] + lucky[I_TRAMP] + lucky[I_PROP];
         System.out.printf(Locale.ROOT, "幸运果实：传说道具 %d -> %d，基础道具 %d -> %d，飞龙 %d -> %d，生命 %d -> %d%n",
                 legN, legL, basN, basL, normal[I_DRAGON], lucky[I_DRAGON], normal[I_LIFE], lucky[I_LIFE]);
@@ -553,8 +554,153 @@ public final class Sim {
         for (int i = 0; i < (int) (1.1 / DT); i++) hover(g);
         if (g.luck) fails.add("时间到了幸运果实应当失效");
 
+        bloodTests(fails, dark, dr);
+        chestTests(fails);
+
         // 章鱼怪：防御力比 UFO 弱（HP=2 < 3）；射死不触发飞行；侧面撞会死；踩头顶则继承章鱼之力，飞行约 2500 分
         octopusTests(fails);
+    }
+
+    /** 暗红血铠：与飞龙并列的顶级道具；雷电粉碎沿途的怪物、黑洞和平台；结束后落回来脚下还有路 */
+    static void bloodTests(List<String> fails, Fly dark, Fly dr) {
+        Fly bl = flyHeight(I_BLOOD);
+        System.out.printf(Locale.ROOT, "暗红血铠飞行高度 %.0f px（约 %.0f 分），飞龙 %.0f px%n", bl.h, bl.h / 2, dr.h);
+        if (bl.st != Hero.BLOOD) fails.add("拿到暗红血铠后没有进入 blood 状态");
+        if (!(bl.h > 14500 && bl.h < 19000)) fails.add("暗红血铠应该飞 8000 分左右，实际 " + bl.h / 2);
+        if (!(Math.abs(bl.h / dr.h - 1) < 0.12)) fails.add("暗红血铠应与飞龙并列顶级：" + bl.h + " vs " + dr.h);
+        if (bl.g.dd.shieldKind != Hero.SHIELD_BLOOD) fails.add("暗红血铠结束后应该是血色护盾");
+        if (bl.g.cometN < 60 || bl.g.cometKind != 1) fails.add("暗红血铠飞行中没有记录血色尾迹");
+
+        // 沿途：怪物、黑洞、平台全部被劈碎（平台不分左右），果实顺手收走
+        Game g = bare(60);
+        g.dd.x = 160;
+        g.dd.y = g.dd.prevY = 500;
+        g.debugGive(I_BLOOD);
+        int plats = 0, mons = 0;
+        ArrayList<Platform> ps = new ArrayList<>();
+        ArrayList<Monster> ms = new ArrayList<>();
+        Platform fruitP = null;
+        for (int k = 1; k <= 40; k++) {
+            Platform p = g.addPlatform(k % 3 == 0 ? P_MOVING : P_NORMAL, 30 + (k * 71) % 260, 500 - k * 90);
+            p.vx = 0;
+            ps.add(p);
+            plats++;
+            if (k == 17) {
+                p.item = new Item(I_LIFE, 0);
+                fruitP = p;
+            }
+            if (k % 5 == 0) {
+                Monster m = g.makeMonster(M_FLYER, 300 - (k * 53) % 260, 470 - k * 90);
+                m.vx = 0;
+                g.monsters.add(m);
+                ms.add(m);
+                mons++;
+            }
+        }
+        g.holes.add(new Hole(40, -1200, 28));
+        double y0 = g.dd.y;
+        for (int i = 0; i < 120 * 2; i++) {
+            g.update(DT, Math.sin(i * 0.05));
+            g.nEvents = 0;
+            if (g.dd.state != Hero.BLOOD) break;
+        }
+        int deadP = 0, deadM = 0, passed = 0;
+        for (Platform p : ps) {
+            if (p.y < g.dd.y - C.CENTER - C.BLOOD_REACH_UP) continue;
+            passed++;
+            if (p.dead) deadP++;
+        }
+        for (Monster m : ms) if (m.dead) deadM++;
+        System.out.printf(Locale.ROOT, "暗红血铠 2 秒内：路过平台 %d 块，劈碎 %d 块；怪物 %d/%d；黑洞剩 %d%n", passed, deadP, deadM, mons, g.holes.size());
+        if (g.dd.state != Hero.BLOOD) fails.add("血遁 2 秒内被打断了");
+        if (passed < 15 || deadP < passed) fails.add("暗红血铠没有粉碎沿途全部平台：" + deadP + "/" + passed);
+        if (deadM < mons - 1) fails.add("暗红血铠没有劈碎沿途的怪物：" + deadM + "/" + mons);
+        if (!g.holes.isEmpty()) fails.add("暗红血铠没有劈碎沿途的黑洞");
+        if (g.lives != 1) fails.add("被劈碎的平台上的生命果实应该顺手收走");
+        if (g.debris.isEmpty()) fails.add("平台被劈碎后应该有碎片");
+        if (y0 - g.dd.y < 3000) fails.add("血遁飞得太慢");
+
+        // 真实关卡里：血遁结束后机器人能接着往上爬（脚下的路没被劈光），10 个种子
+        int ok = 0;
+        for (int seed = 1; seed <= 10; seed++) {
+            Game gr = new Game(new Rng(seed * 313));
+            gr.H = 560;
+            gr.reset();
+            for (int i = 0; i < 120 * 6; i++) {
+                gr.monsters.clear();
+                gr.holes.clear();
+                gr.update(DT, Bot.axis(gr));
+                gr.nEvents = 0;
+            }
+            if (gr.dd.state != Hero.NORMAL) continue;
+            gr.debugGive(I_BLOOD);
+            int endScore = -1;
+            boolean alive = true;
+            for (int i = 0; i < 120 * 20; i++) {
+                gr.monsters.clear();
+                gr.holes.clear();
+                gr.update(DT, Bot.axis(gr));
+                gr.nEvents = 0;
+                if (endScore < 0 && gr.dd.state == Hero.NORMAL) endScore = gr.score;
+                if (gr.phase != Game.PLAY) {
+                    alive = false;
+                    break;
+                }
+            }
+            if (alive && endScore > 0 && gr.score > endScore + 300) ok++;
+            else fails.add("种子 " + seed + "：血遁结束后没能接着往上爬（结束 " + endScore + " 分，最后 " + gr.score + " 分）");
+        }
+        System.out.printf(Locale.ROOT, "血遁结束后能继续爬：%d/10%n", ok);
+    }
+
+    /** 随机宝箱：七成史诗级道具、三成生命 -1；没有生命时不会死 */
+    static void chestTests(List<String> fails) {
+        int good = 0, curse = 0, n = 400;
+        int[] got = new int[16];
+        for (int i = 0; i < n; i++) {
+            Game g = bare(1000 + i);
+            g.dd.x = 160;
+            g.dd.y = 400;
+            g.lives = 2;
+            g.debugGive(I_CHEST);
+            if (g.chestGood) {
+                good++;
+                got[g.dd.state]++;
+                if (!Hero.flying(g.dd.state) || g.lives != 2) fails.add("宝箱开出史诗道具后应该立刻用上");
+            } else {
+                curse++;
+                if (g.lives != 1 || g.dd.state != Hero.NORMAL) fails.add("宝箱诅咒应该生命 -1");
+            }
+            if (fails.size() > 50) break;
+        }
+        System.out.printf(Locale.ROOT, "随机宝箱 %d 次：史诗 %d（飞翼 %d 紫翼 %d 斗篷 %d 飞龙 %d 血铠 %d），诅咒 %d%n", n, good, got[Hero.WINGS],
+                got[Hero.DARKWINGS], got[Hero.CLOAK], got[Hero.DRAGON], got[Hero.BLOOD], curse);
+        if (Math.abs(curse / (double) n - C.CHEST_CURSE_P) > 0.07) fails.add("宝箱诅咒概率不对：" + curse + "/" + n);
+        if (got[Hero.WINGS] == 0 || got[Hero.DARKWINGS] == 0 || got[Hero.CLOAK] == 0 || got[Hero.DRAGON] == 0 || got[Hero.BLOOD] == 0)
+            fails.add("宝箱没有开出全部史诗道具");
+        // 没有生命时开出诅咒：不会死
+        for (int i = 0; i < 40; i++) {
+            Game g = bare(2000 + i);
+            g.dd.x = 160;
+            g.dd.y = 400;
+            g.lives = 0;
+            g.debugGive(I_CHEST);
+            for (int k = 0; k < 10; k++) g.update(DT, 0);
+            if (g.lives != 0 || g.dd.state == Hero.DEAD || g.phase != Game.PLAY) fails.add("没有生命时开到诅咒不应该死");
+        }
+        // 走过去捡到
+        Game g = bare(77);
+        Platform pl = g.addPlatform(P_NORMAL, 160, 450);
+        pl.item = new Item(I_CHEST, 0);
+        g.dd.x = 160;
+        g.dd.y = g.dd.prevY = 445;
+        g.dd.vy = 30;
+        for (int i = 0; i < 10; i++) g.update(DT, 0);
+        if (!pl.item.used || g.chestT > 1) fails.add("碰到宝箱没有打开");
+        int[] cn = rangeCounts(true, 2000, 14000), nn = rangeCounts(false, 3000, 15000);
+        System.out.printf(Locale.ROOT, "宝箱出现：畅快 %d 个，普通 %d 个；血铠 畅快 %d 普通 %d%n", cn[I_CHEST], nn[I_CHEST], cn[I_BLOOD], nn[I_BLOOD]);
+        if (cn[I_CHEST] == 0 || nn[I_CHEST] == 0) fails.add("关卡里没有生成随机宝箱");
+        if (cn[I_BLOOD] == 0) fails.add("畅快模式里没有爆出暗红血铠");
     }
 
     static void octopusTests(List<String> fails) {

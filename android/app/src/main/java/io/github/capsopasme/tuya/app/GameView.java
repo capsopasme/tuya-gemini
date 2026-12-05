@@ -584,6 +584,47 @@ final class GameView extends View implements Choreographer.FrameCallback {
                 game.debugGive(Entities.I_CLOAK);
                 steps(C.CLOAK_T + 0.12);
                 break;
+            case "blood":
+                // 披上暗红血铠的一瞬间（铠片被吸进来、雷暴炸开、身边的平台被劈碎）
+                fastForward(4);
+                game.debugGive(Entities.I_BLOOD);
+                steps(0.24);
+                break;
+            case "blood2": {
+                // 血遁中左右摆动：沿途的平台、怪物被雷电粉碎
+                fastForward(4);
+                game.debugGive(Entities.I_BLOOD);
+                for (int i = 0; i < (int) (1.6 / STEP); i++) game.update(STEP, Math.sin(i * STEP * 3.6));
+                Hero d = game.dd;
+                Entities.Monster m = game.makeMonster(Entities.M_FLYER, d.x - 80, d.y - 260);
+                game.monsters.add(m);
+                Entities.Monster m2 = game.makeMonster(Entities.M_OCTO, d.x + 60, d.y - 330);
+                game.monsters.add(m2);
+                for (int i = 0; i < (int) (0.07 / STEP); i++) game.update(STEP, Math.sin((i + 192) * STEP * 3.6));
+                game.nEvents = 0;
+                break;
+            }
+            case "blood-end":
+                fastForward(4);
+                game.debugGive(Entities.I_BLOOD);
+                steps(C.BLOOD_T + 0.12);
+                break;
+            case "chest":
+            case "curse": {
+                // 打开随机宝箱：chest = 开出史诗道具，curse = 开出诅咒（生命 -1）
+                fastForward(4);
+                boolean good = s.equals("chest");
+                game.lives = 3;
+                int sd = 1;
+                for (; sd < 400; sd++) {
+                    rng.seed(sd);
+                    if ((rng.next() >= C.CHEST_CURSE_P) == good) break;
+                }
+                rng.seed(sd);
+                game.debugGive(Entities.I_CHEST);
+                steps(good ? 0.3 : 0.25);
+                break;
+            }
             case "octopus":
                 fastForward(4);
                 game.debugGiveOctopus();
@@ -621,10 +662,10 @@ final class GameView extends View implements Choreographer.FrameCallback {
                 // 三种新道具摆在眼前的平台上
                 fastForward(3);
                 double cy = game.camY;
-                int[] types = {Entities.I_LIFE, Entities.I_LUCK, Entities.I_DRAGON, Entities.I_CLOAK};
-                double[] xs = {50, 125, 200, 275};
-                for (int i = 0; i < 4; i++) {
-                    Entities.Platform p = game.addPlatform(Entities.P_NORMAL, xs[i], cy + 150 + (i % 2 == 1 ? 60 : 0));
+                int[] types = {Entities.I_LIFE, Entities.I_LUCK, Entities.I_DRAGON, Entities.I_CLOAK, Entities.I_BLOOD, Entities.I_CHEST};
+                double[] xs = {45, 120, 195, 270, 85, 235};
+                for (int i = 0; i < 6; i++) {
+                    Entities.Platform p = game.addPlatform(Entities.P_NORMAL, xs[i], cy + (i < 4 ? 150 + (i % 2 == 1 ? 60 : 0) : 290));
                     p.vx = 0;
                     p.item = new Entities.Item(types[i], 0);
                 }

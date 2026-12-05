@@ -324,6 +324,56 @@ final class Synth {
                 noise(0.45, 0.34, 1300, 0);
                 tone(SQUARE, 170, 48, 0.25, 0.06, 0);
                 break;
+            case Snd.BLOOD: {
+                // 披上血铠：一声吸气 -> 炸雷（高频噼啪 + 低频滚雷）-> 一道下行的暗红和声（小调 + 三全音）
+                tone(SINE, 1800, 200, 0.16, 0.12, 0);
+                noise(0.14, 0.12, 4000, 0);
+                noise(0.09, 0.5, 9000, 0.16);
+                tone(SQUARE, 1400, 120, 0.12, 0.08, 0.16);
+                tone(SINE, 70, 30, 1.2, 0.55, 0.16);
+                noise(1.0, 0.36, 420, 0.18);
+                noise(0.6, 0.2, 1600, 0.2);
+                tone(SAW, 147, 73, 0.9, 0.09, 0.2);
+                double[] notes = {587, 554, 440, 415, 294};
+                for (int i = 0; i < notes.length; i++) {
+                    tone(SAW, notes[i], notes[i], 0.24, 0.05, 0.3 + i * 0.07);
+                    tone(TRIANGLE, notes[i], notes[i] * 0.99, 0.28, 0.13, 0.3 + i * 0.07);
+                }
+                break;
+            }
+            case Snd.ZAP:
+                // 雷电劈碎：很短的高频噼啪 + 一下方波下滑
+                noise(0.07, 0.34, 8000, 0);
+                tone(SQUARE, 2200, 300, 0.07, 0.05, 0);
+                noise(0.12, 0.12, 900, 0.02);
+                break;
+            case Snd.THUNDER:
+                // 血遁飞行中的滚雷：低沉的噪声 + 一点噼啪
+                noise(0.32, 0.16, 320, 0);
+                tone(SINE, 62, 44, 0.3, 0.12, 0);
+                noise(0.05, 0.08, 7000, 0.12);
+                break;
+            case Snd.CHEST: {
+                // 开宝箱：木头“咔哒”一声 + 金币叮叮当当往上走
+                noise(0.05, 0.3, 1200, 0);
+                tone(SQUARE, 180, 120, 0.06, 0.08, 0);
+                double[] notes = {988, 1319, 1175, 1568, 1976, 2349};
+                for (int i = 0; i < notes.length; i++) {
+                    tone(TRIANGLE, notes[i], notes[i], 0.12, 0.16, 0.06 + i * 0.05);
+                    tone(SINE, notes[i] * 2, notes[i] * 2, 0.08, 0.04, 0.07 + i * 0.05);
+                }
+                noise(0.3, 0.05, 9000, 0.08);
+                break;
+            }
+            case Snd.CURSE:
+                // 开出诅咒：一声闷响 + 往下掉的小调三音
+                noise(0.08, 0.3, 900, 0);
+                tone(SINE, 150, 60, 0.3, 0.3, 0);
+                tone(TRIANGLE, 466, 466, 0.18, 0.16, 0.08);
+                tone(TRIANGLE, 370, 370, 0.18, 0.16, 0.24);
+                tone(TRIANGLE, 233, 220, 0.4, 0.18, 0.4);
+                tone(SAW, 117, 110, 0.4, 0.04, 0.4);
+                break;
             case Snd.CLICK:
                 tone(TRIANGLE, 600, 600, 0.05, 0.12, 0);
                 break;

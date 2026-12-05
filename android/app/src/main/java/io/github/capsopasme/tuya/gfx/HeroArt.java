@@ -218,9 +218,9 @@ public final class HeroArt {
 
     // ---------- 静态路径与渐变缓存 ----------
     private RadialGradient wingGlowGold, wingGlowDark, octoGlow, octoCrownGrad;
-    private final RadialGradient[] shieldGrad = new RadialGradient[6];
-    private static final int[] SHIELD_EDGE = {0x73ffe278, 0x73a050ff, 0x80ff6e96, 0x80ff6a2a, 0x80a8d0ff, 0x8046e6d8};
-    private static final int[] SHIELD_DASH = {0xe6f0be32, 0xf2be82ff, 0xf2ff7aa0, 0xf2ffb04a, 0xf2e8f4ff, 0xf27ef7ee};
+    private final RadialGradient[] shieldGrad = new RadialGradient[7];
+    private static final int[] SHIELD_EDGE = {0x73ffe278, 0x73a050ff, 0x80ff6e96, 0x80ff6a2a, 0x80a8d0ff, 0x8046e6d8, 0x8cd0102e};
+    private static final int[] SHIELD_DASH = {0xe6f0be32, 0xf2be82ff, 0xf2ff7aa0, 0xf2ffb04a, 0xf2e8f4ff, 0xf27ef7ee, 0xf2ff5a6e};
     private static Path darkWingRing, darkWingTicks, shieldDashPath, octoCapPath, propCapPath, deadStarPath;
 
     private static void initStaticPaths() {
