@@ -61,6 +61,8 @@ final class Haptics {
     private Cue cueClick, cueConfirm, cueOcto2, cueOcto1, cueOcto0;
 
     volatile boolean enabled = true;
+    /** 初始化出了问题：整个震动功能关闭（设置里显示“不支持”） */
+    private boolean broken;
 
     // 正在播的那一段：到什么时候、优先级多少
     private long busyUntil;
@@ -81,6 +83,16 @@ final class Haptics {
         has = v != null && v.hasVibrator();
         ampControl = has && v.hasAmplitudeControl();
         if (!has) return;
+        try {
+            init();
+        } catch (RuntimeException e) {
+            // 震动只是锦上添花：不管哪一步出了岔子，都只是关掉震动，绝不能让游戏起不来
+            Log.w(TAG, "震动初始化失败，已关闭震动", e);
+            broken = true;
+        }
+    }
+
+    private void init() {
         define();
         // 轻“点”用系统预设：先问一下设备支不支持（支持的才用）
         try {
@@ -112,7 +124,14 @@ final class Haptics {
     }
 
     boolean supported() {
-        return has;
+        return has && !broken;
+    }
+
+    /** 自检用：定义了但没能生成震动效果的条数（正常为 0） */
+    int missingEffects() {
+        int n = 0;
+        for (Cue c : all()) if (c != null && c.effect == null) n++;
+        return n;
     }
 
     // ---------- 震动表 ----------
@@ -168,6 +187,31 @@ final class Haptics {
         cues[Snd.OCTOPUS] = cueOcto2;
     }
 
+    /** 逐段往里加（时长 ms，振幅 0..255）的小工具：长度自己长，不用事先数好数组多大 */
+    private static final class Pat {
+        private int[] a = new int[32];
+        private int n;
+        private long total;
+
+        Pat add(int ms, int amp) {
+            if (n + 2 > a.length) a = java.util.Arrays.copyOf(a, a.length * 2);
+            a[n++] = Math.max(1, ms);
+            a[n++] = Math.max(0, Math.min(255, amp));
+            total += Math.max(1, ms);
+            return this;
+        }
+
+        /** 停到整段的第 at 毫秒（已经过了就不停） */
+        Pat pauseUntil(long at) {
+            if (at > total) add((int) (at - total), 0);
+            return this;
+        }
+
+        int[] build() {
+            return java.util.Arrays.copyOf(a, n);
+        }
+    }
+
     /**
      * 披上血铠：转场约 1.1 秒（慢动作）：越来越快的心跳聚气，最后一记重锤（墨爆），余震散开。
      * 时间点和 {@link io.github.capsopasme.tuya.game.C#BLOOD_INTRO_REAL} 对齐。
@@ -176,45 +220,15 @@ final class Haptics {
         // 心跳（咚—咚）：每一下的间隔越来越短、越来越重
         int[] t = {80, 420, 750, 900, 960}; // 和画面里小海星的三记心跳、音效的心跳对齐
         int[] a = {80, 115, 155, 190, 215};
-        int n = t.length;
-        int[] p = new int[(n * 3 + 8) * 2];
-        int k = 0;
-        long at = 0;
-        for (int i = 0; i < n; i++) {
-            if (t[i] > at) {
-                p[k++] = (int) (t[i] - at);
-                p[k++] = 0;
-                at = t[i];
-            }
-            p[k++] = 22;
-            p[k++] = a[i];
-            p[k++] = 46;
-            p[k++] = 0;
-            p[k++] = 18;
-            p[k++] = a[i] * 3 / 4;
-            at += 22 + 46 + 18;
+        Pat p = new Pat();
+        for (int i = 0; i < t.length; i++) {
+            p.pauseUntil(t[i]);
+            p.add(22, a[i]).add(46, 0).add(18, a[i] * 3 / 4);
         }
-        long burst = (long) (io.github.capsopasme.tuya.game.C.BLOOD_INTRO_REAL * 1000);
-        if (burst > at) {
-            p[k++] = (int) (burst - at);
-            p[k++] = 0;
-        }
+        p.pauseUntil((long) (io.github.capsopasme.tuya.game.C.BLOOD_INTRO_REAL * 1000));
         // 墨爆：重锤 + 两次余震
-        p[k++] = 80;
-        p[k++] = 255;
-        p[k++] = 50;
-        p[k++] = 0;
-        p[k++] = 70;
-        p[k++] = 200;
-        p[k++] = 60;
-        p[k++] = 0;
-        p[k++] = 60;
-        p[k++] = 140;
-        p[k++] = 70;
-        p[k++] = 0;
-        p[k++] = 50;
-        p[k++] = 80;
-        return new Cue(4, 0, NONE, java.util.Arrays.copyOf(p, k));
+        p.add(80, 255).add(50, 0).add(70, 200).add(60, 0).add(60, 140).add(70, 0).add(50, 80);
+        return new Cue(4, 0, NONE, p.build());
     }
 
     /**
@@ -222,26 +236,15 @@ final class Haptics {
      * 到点接 {@link #bloodEnd()}（雷爆）。
      */
     private static Cue bloodOut() {
-        int[] p = new int[64];
-        int k = 0;
-        long at = 0;
+        Pat p = new Pat();
         long span = (long) (io.github.capsopasme.tuya.game.C.BLOOD_OUT_T / 0.55 * 1000) - 60; // 收势的真实时长（流速从 1 降到 0.3，平均约 0.55）
         int n = 11;
         for (int i = 0; i < n; i++) {
             double u = (double) i / (n - 1);
-            long start = (long) (span * (1 - Math.pow(1 - u, 1.6))); // 越来越密
-            int amp = (int) (70 + 120 * u);
-            int dur = (int) (9 + 8 * u);
-            if (start > at) {
-                p[k++] = (int) (start - at);
-                p[k++] = 0;
-                at = start;
-            }
-            p[k++] = dur;
-            p[k++] = amp;
-            at += dur;
+            p.pauseUntil((long) (span * (1 - Math.pow(1 - u, 1.6)))); // 越来越密
+            p.add((int) (9 + 8 * u), (int) (70 + 120 * u));
         }
-        return new Cue(3, 0, NONE, java.util.Arrays.copyOf(p, k));
+        return new Cue(3, 0, NONE, p.build());
     }
 
     /** 血遁散去的雷爆：一记炸雷 + 长长的余震渐渐散掉 */
@@ -287,7 +290,7 @@ final class Haptics {
 
     /** 这一帧发生了一个音效事件：把它对应的震动列为候选，同一帧只留优先级最高的（同级取最新的） */
     void add(int snd, int octoTier) {
-        if (!enabled || !has || snd < 0 || snd >= cues.length) return;
+        if (!enabled || !has || broken || snd < 0 || snd >= cues.length) return;
         Cue c = snd == Snd.OCTOPUS ? (octoTier <= 0 ? cueOcto0 : octoTier == 1 ? cueOcto1 : cueOcto2) : cues[snd];
         if (c == null) return;
         if (pending == null || c.prio >= pending.prio) pending = c;
@@ -302,13 +305,13 @@ final class Haptics {
 
     /** 按钮点击：一下很轻的“嗒” */
     void click() {
-        if (!enabled || !has) return;
+        if (!enabled || !has || broken) return;
         play(cueClick);
     }
 
     /** 在设置里打开震动时给一个确认的感觉（不管开关当前状态） */
     void confirm() {
-        if (!has) return;
+        if (!has || broken) return;
         play(cueConfirm);
     }
 
@@ -332,7 +335,7 @@ final class Haptics {
 
     /** 暂停 / 切后台 / 退出：立刻停掉正在播的 */
     void cancel() {
-        if (!has) return;
+        if (!has || broken) return;
         pending = null;
         busyUntil = 0;
         try {
