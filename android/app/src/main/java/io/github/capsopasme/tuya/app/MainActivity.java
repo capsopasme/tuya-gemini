@@ -30,6 +30,7 @@ public final class MainActivity extends Activity implements SensorEventListener,
     private GameView view;
     private Store store;
     private Sfx sfx;
+    private Haptics hap;
     private SensorManager sensors;
     private Sensor accel;
     private HandlerThread sensorThread;
@@ -49,13 +50,14 @@ public final class MainActivity extends Activity implements SensorEventListener,
 
         store = new Store(this);
         sfx = new Sfx(this);
+        hap = new Haptics(this);
         sensors = (SensorManager) getSystemService(Context.SENSOR_SERVICE);
         accel = sensors == null ? null : sensors.getDefaultSensor(Sensor.TYPE_ACCELEROMETER);
         sensorThread = new HandlerThread("tilt");
         sensorThread.start();
         sensorHandler = new Handler(sensorThread.getLooper());
 
-        view = new GameView(this, store, sfx, this);
+        view = new GameView(this, store, sfx, hap, this);
         setContentView(view);
         view.requestFocus();
         wantHz = store.fps;
@@ -131,6 +133,7 @@ public final class MainActivity extends Activity implements SensorEventListener,
     protected void onDestroy() {
         if (Build.VERSION.SDK_INT >= 33 && backCb != null) getOnBackInvokedDispatcher().unregisterOnBackInvokedCallback(backCb);
         setPerfListening(false);
+        hap.cancel();
         sfx.release();
         sensorThread.quitSafely();
         super.onDestroy();

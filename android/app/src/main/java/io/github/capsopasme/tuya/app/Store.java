@@ -10,6 +10,7 @@ final class Store {
     static final double[] SENS = {0.75, 1, 1.35}; // 灵敏度：低 / 中 / 高
 
     boolean sound = true;
+    boolean vibrate = true;
     int sens = 1;
     boolean hero3d = true;
     boolean chill;
@@ -23,6 +24,7 @@ final class Store {
     Store(Context c) {
         sp = c.getSharedPreferences("tuya", Context.MODE_PRIVATE);
         sound = sp.getBoolean("sound", true);
+        vibrate = sp.getBoolean("vibrate", true);
         sens = sp.getInt("sens", 1);
         if (sens < 0 || sens > 2) sens = 1;
         hero3d = sp.getBoolean("hero3d", true);
@@ -43,7 +45,7 @@ final class Store {
     }
 
     void saveSettings() {
-        sp.edit().putBoolean("sound", sound).putInt("sens", sens).putBoolean("hero3d", hero3d).putBoolean("chill", chill)
+        sp.edit().putBoolean("sound", sound).putBoolean("vibrate", vibrate).putInt("sens", sens).putBoolean("hero3d", hero3d).putBoolean("chill", chill)
                 .putInt("fps", fps).putBoolean("perf", perf).apply();
     }
 

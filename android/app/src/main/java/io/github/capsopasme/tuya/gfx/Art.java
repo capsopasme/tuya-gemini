@@ -50,16 +50,28 @@ final class Art {
         }
     }
 
-    private static LinearGradient debrisGrad;
+    private static final LinearGradient[] debrisGrad = new LinearGradient[4];
 
-    static void debris(Pen p, float x, float y, float w, float h, float rot) {
+    /** 碎平台：按原来平台的颜色；被雷电劈碎的（hot > 0）裂口烧得通红，外面一圈血色余光，慢慢冷却 */
+    static void debris(Pen p, float x, float y, float w, float h, float rot, int type, float hot) {
         Canvas c = p.c;
+        int ty = type < 0 || type > 3 ? 2 : type;
         c.save();
         c.translate(x, y + h / 2);
         c.rotate((float) Math.toDegrees(rot));
-        if (debrisGrad == null) debrisGrad = Grad.linear(0, -h / 2, 0, h / 2, PAL[2][0], PAL[2][1]);
-        p.rrShader(-w / 2, -h / 2, w, h, 4, debrisGrad, 1);
-        p.rrStroke(-w / 2, -h / 2, w, h, 4, PAL[2][2], 1.8f);
+        if (debrisGrad[ty] == null) debrisGrad[ty] = Grad.linear(0, -7, 0, 7, PAL[ty][0], PAL[ty][1]);
+        if (hot > 0.02f) p.rrStroke(-w / 2 - 1.5f, -h / 2 - 1.5f, w + 3, h + 3, 5.5f, Pen.rgba(0xff2a40, 0.5f * hot), 3.4f);
+        p.rrShader(-w / 2, -h / 2, w, h, 4, debrisGrad[ty], 1);
+        p.rrStroke(-w / 2, -h / 2, w, h, 4, PAL[ty][2], 1.8f);
+        if (hot > 0.02f) {
+            Path cr = p.begin();
+            cr.moveTo(-w * 0.32f, -h / 2);
+            cr.lineTo(-w * 0.06f, -h * 0.1f);
+            cr.lineTo(-w * 0.2f, h * 0.12f);
+            cr.lineTo(w * 0.12f, h / 2);
+            p.stroke(cr, Pen.rgba(0xff3a52, 0.9f * hot), 2.4f);
+            p.stroke(cr, Pen.rgba(0xfff0f2, hot), 1);
+        }
         c.restore();
     }
 
@@ -765,16 +777,8 @@ final class Art {
     }
 
     // ---------- 怪物 ----------
-    private static RadialGradient blobGrad, flyerGrad, octoGrad, octoAura;
+    private static RadialGradient blobGrad, flyerGrad;
     private static LinearGradient ufoBeam, ufoBody;
-    private static final float[][] OCTO_TENT = {
-            {-17, -28, 25, 0.0f},
-            {-11, -18, 29, 1.1f},
-            {-4, -6, 27, 2.2f},
-            {4, 6, 27, 3.3f},
-            {11, 18, 29, 4.4f},
-            {17, 28, 25, 5.5f},
-    };
 
     static void monster(Pen p, Monster m, float x, float y, float heroX, float heroY) {
         staticPaths();
@@ -820,84 +824,7 @@ final class Art {
             eye(p, 0, -2, 9, lookX, lookY);
             p.stroke(flyerBeakClaws, INK, 2);
         } else if (m.kind == Entities.M_OCTO) {
-            // 章鱼怪：珊瑚红圆脑袋 + 两只小耳鳍 + 六条摆动的吸盘触手 + 淡淡海蓝能量光晕（提示踩头顶可继承章鱼之力）
-            float swim = (float) Math.sin(mt * 4.8f);
-            float sq = 1 + 0.06f * swim;
-            if (!m.dead) {
-                if (octoAura == null)
-                    octoAura = Grad.radial(0, 0, 36, new int[]{0x755ef2e6, 0x2cff6b7a, 0x00ff6b7a}, new float[]{0.08f, 0.58f, 1});
-                p.circleShader(0, -2, 36, octoAura, 0.72f + 0.28f * (float) Math.sin(mt * 4.2f));
-                // 身边冒出的小水泡
-                for (int i = 0; i < 3; i++) {
-                    float u = (mt * 0.65f + i * 0.33f) % 1;
-                    float bx = (i - 1) * 18 + (float) Math.sin(mt * 3.5f + i * 2.1f) * 4;
-                    float by = 8 - u * 36;
-                    float br = (1.6f + i * 0.35f) * (1 - u * 0.4f);
-                    p.circleStroke(bx, by, br, Pen.rgba(0x7ef7ee, 0.85f * (1 - u)), 1.1f);
-                }
-            }
-            // 六条摆动的触手（外层墨线 + 内层珊瑚红 + 奶油色小吸盘）
-            for (int i = 0; i < OCTO_TENT.length; i++) {
-                float[] tc = OCTO_TENT[i];
-                float rx = tc[0], tx0 = tc[1], ty = tc[2], ph = tc[3];
-                float w1 = (float) Math.sin(mt * 5.2f + ph) * 5.5f;
-                float w2 = (float) Math.cos(mt * 5.2f + ph) * 3.2f;
-                float cx = (rx + tx0) * 0.52f + w1 * 0.7f;
-                float cy = 15 + (ty - 15) * 0.45f;
-                float tx = tx0 + w1;
-                float ty1 = ty + w2;
-                Path tp = p.begin();
-                tp.moveTo(rx, 7);
-                tp.quadTo(cx, cy, tx, ty1);
-                boolean outer = i == 0 || i == 5;
-                p.stroke(tp, INK, outer ? 8.0f : 7.2f);
-                p.stroke(tp, flash ? 0xffffffff : (i % 2 == 0 ? 0xffe63e58 : 0xffcc2848), outer ? 4.4f : 3.8f);
-                if (!flash) {
-                    // 两个小吸盘沿着曲线中段和近尖端
-                    float sx1 = 0.25f * rx + 0.5f * cx + 0.25f * tx;
-                    float sy1 = 0.25f * 7 + 0.5f * cy + 0.25f * ty1;
-                    float sx2 = 0.0625f * rx + 0.375f * cx + 0.5625f * tx;
-                    float sy2 = 0.0625f * 7 + 0.375f * cy + 0.5625f * ty1;
-                    p.circle(sx1, sy1, 1.7f, 0xffffcec6);
-                    p.circle(sx2, sy2, 1.35f, 0xffffcec6);
-                }
-            }
-            // 脑袋和小耳鳍随游动做弹性拉伸
-            c.save();
-            c.scale(1 / sq, sq);
-            for (int s = -1; s <= 1; s += 2) {
-                c.save();
-                c.translate(s * 19, -11);
-                c.rotate(deg(s * (-0.3f + swim * 0.35f)));
-                p.ovalInk(s * 4.5f, 0, 7.2f, 4.0f, flash ? 0xffffffff : 0xfff0586c, 1.8f);
-                c.restore();
-            }
-            if (octoGrad == null)
-                octoGrad = Grad.conical(-7, -14, 3, 0, -4, 28, new int[]{0xffff9478, 0xffe83a58, 0xff9b1942}, new float[]{0, 0.55f, 1});
-            if (flash) p.fill(octoHead, 0xffffffff);
-            else p.fillShader(octoHead, octoGrad, 1);
-            p.stroke(octoHead, INK, 2.3f);
-            if (!flash) {
-                // 额头高光与发光海蓝斑点
-                c.save();
-                c.rotate(-26, -10, -14);
-                p.ovalFill(-10, -14, 5.2f, 2.5f, 0xb8ffffff);
-                c.restore();
-                p.circle(-3.5f, -17.5f, 1.5f, 0x99ffffff);
-                p.circle(11.5f, -12, 2.5f, 0xa86ef7ec);
-                p.circle(15.5f, -6.5f, 1.7f, 0x906ef7ec);
-                p.circle(-14.5f, -6.5f, 1.9f, 0x906ef7ec);
-                p.ovalFill(-15, 4.5f, 3.0f, 1.8f, 0x66ff9eb0);
-                p.ovalFill(15, 4.5f, 3.0f, 1.8f, 0x66ff9eb0);
-            }
-            eye(p, -8.5f, -1.5f, 6.4f, lookX, lookY);
-            eye(p, 8.5f, -1.5f, 6.4f, lookX, lookY);
-            // 略带调皮的眉毛 + 嘟嘟章鱼嘴
-            p.line(-14.2f, -9.2f, -4.5f, -7.0f, INK, 2.1f);
-            p.line(14.2f, -9.2f, 4.5f, -7.0f, INK, 2.1f);
-            p.ovalInk(0, 7.5f, 4.0f, 2.9f, 0xff5a1228, 1.6f);
-            p.circle(-1.2f, 6.8f, 0.9f, 0x80ff9eb0);
-            c.restore();
+            octopus(p, m, mt, flash, lookX, lookY);
         } else {
             // UFO：光束先画
             if (!m.dead) {
@@ -923,6 +850,644 @@ final class Art {
             }
         }
         c.restore();
+    }
+
+    // ---------- 章鱼怪 ----------
+    // 珊瑚红的圆脑袋随“喷水游泳”的节奏一缩一胀；六条渐细的触手上有一串从根到尖越来越小的吸盘，
+    // 一道行波从根部传到尖端，尖端卷起来；头顶悬着一圈海蓝的能量光环（提示：踩头顶能继承章鱼之力）；会眨眼。
+    private static final float[][] OCTO_ARM = {
+            // 根部 x, 根部 y, 张开角（相对正下方，弧度）, 长度, 根部半宽, 卷尖方向, 相位, 是否外侧（暗一点）
+            {-15, 4, 0.95f, 27, 4.1f, -1, 0.0f, 1},
+            {15, 4, -0.95f, 27, 4.1f, 1, 1.0f, 1},
+            {-10, 7, 0.52f, 30, 4.4f, -1, 2.1f, 0},
+            {10, 7, -0.52f, 30, 4.4f, 1, 3.1f, 0},
+            {-4, 9, 0.16f, 28, 4.2f, 1, 4.2f, 0},
+            {4, 9, -0.16f, 28, 4.2f, -1, 5.2f, 0},
+    };
+    private static final int ARM_N = 8;
+    private static final float[] armX = new float[ARM_N + 1], armY = new float[ARM_N + 1], armNx = new float[ARM_N + 1], armNy = new float[ARM_N + 1];
+    private static final float[] armEx = new float[(ARM_N + 1) * 2], armEy = new float[(ARM_N + 1) * 2];
+    private static final float[][] OCTO_SPOTS = {{-12, -15, 2.6f}, {8, -19, 2.1f}, {15, -9, 1.9f}, {-17, -3, 1.6f}, {3, -12, 1.3f}, {-5, -20, 1.5f}};
+    private static Path octoRim;
+
+    /** 章鱼三档配色：0 青绿 / 1 紫 / 2 珊瑚红（原来的那只）。画怪物和画章鱼之力前先设好 octoTier */
+    static int octoTier = 2;
+    // 每档：身体渐变亮 / 中 / 暗、耳鳍、外侧触手、内侧触手、吸盘、吸盘芯、皮肤斑点、背光、腮红、嘴、光环主色、光环外晕
+    static final int[][] OCTO_PAL = {
+            {0xffc8ffd8, 0xff3fd49a, 0xff0e7a62, 0xff58e6b0, 0xff1aa078, 0xff2fcc94, 0xffe2fff0, 0x80106a50, 0x40085a44, 0x70e0fff0, 0x70c8ff90, 0xff0e4a3a, 0x7dffb8, 0x40f0a0},
+            {0xffe0b8ff, 0xffa064f0, 0xff4a22a0, 0xffb878ff, 0xff6a36c8, 0xff8e54e6, 0xffefd8ff, 0x80401a88, 0x40300e70, 0x70f0e0ff, 0x70ffa0e0, 0xff3a1260, 0xc59bff, 0xb08cff},
+            {0xffffa086, 0xffe83a58, 0xff9b1942, 0xfff0586c, 0xffc42446, 0xffe63e58, 0xfff7b8b2, 0x80b01c3c, 0x40801030, 0x70ffd6c8, 0x70ff9eb0, 0xff5a1228, 0x7ef7ee, 0xff6b7a},
+    };
+    static final int PB_L = 0, PB_M = 1, PB_D = 2, P_FIN = 3, P_ARM_O = 4, P_ARM_I = 5, P_SUCK = 6, P_SUCK_C = 7, P_SPOT = 8, P_RIM = 9,
+            P_CHEEK = 10, P_MOUTH = 11, P_GLOW = 12, P_AURA = 13;
+    private static final RadialGradient[] octoGradT = new RadialGradient[3], octoAuraT = new RadialGradient[3], octoHaloT = new RadialGradient[3];
+
+    /** 章鱼之力向下喷的水流中心的亮色（每档一个） */
+    static final int[] OCTO_JET_HI = {0xd8ffe8, 0xeadcff, 0xc8fffa};
+
+    static int pal(int k) {
+        return OCTO_PAL[octoTier][k];
+    }
+
+    static RadialGradient octoBodyGrad() {
+        RadialGradient g = octoGradT[octoTier];
+        if (g == null) {
+            int[] pl = OCTO_PAL[octoTier];
+            g = octoGradT[octoTier] = Grad.conical(-7, -14, 3, 0, -4, 28, new int[]{pl[PB_L], pl[PB_M], pl[PB_D]}, new float[]{0, 0.55f, 1});
+        }
+        return g;
+    }
+
+    private static void octopus(Pen p, Monster m, float mt, boolean flash, float lookX, float lookY) {
+        Canvas c = p.c;
+        octoTier = m.tier < 0 ? 0 : m.tier > 2 ? 2 : m.tier;
+        // 游泳节奏：pulse = 1 时触手收拢、身体拉长往上一窜，0 时触手张开、身体压扁
+        float ph = mt * 3.4f;
+        float pulse = 0.5f + 0.5f * (float) Math.sin(ph);
+        float pk = pulse * pulse * (3 - 2 * pulse);
+        float stretch = 1 + 0.07f * (pk - 0.5f) * 2;
+        float bodyLift = -2.2f * pk;
+        if (!m.dead) {
+            RadialGradient aura = octoAuraT[octoTier];
+            if (aura == null) {
+                int ga = pal(P_GLOW), gb = pal(P_AURA);
+                aura = octoAuraT[octoTier] = Grad.radial(0, 0, 38, new int[]{0x70000000 | ga, 0x2a000000 | gb, gb & 0xffffff}, new float[]{0.08f, 0.58f, 1});
+            }
+            p.circleShader(0, -2, 38, aura, 0.7f + 0.3f * (float) Math.sin(mt * 4.2f));
+            // 身边往上冒的小水泡（带一点反光）
+            for (int i = 0; i < 4; i++) {
+                float u = (mt * 0.6f + i * 0.25f) % 1;
+                float bx = (i - 1.5f) * 13 + (float) Math.sin(mt * 3.5f + i * 2.1f) * 4;
+                float by = 12 - u * 44;
+                float br = (1.5f + (i % 3) * 0.45f) * (1 - u * 0.35f);
+                float ba = 0.85f * (1 - u) * Math.min(1, u * 6);
+                p.circleStroke(bx, by, br, Pen.rgba(pal(P_GLOW), ba), 1.1f);
+                p.circle(bx - br * 0.35f, by - br * 0.35f, br * 0.3f, Pen.rgba(0xffffff, ba));
+            }
+        }
+        // 触手（全部画在脑袋后面）
+        for (int i = 0; i < OCTO_ARM.length; i++) octoArm(p, OCTO_ARM[i], mt, ph, pk, flash);
+
+        // 脑袋：随节奏一缩一胀
+        c.save();
+        c.translate(0, bodyLift);
+        c.scale(1 / stretch, stretch, 0, 10);
+        float sw = (float) Math.sin(ph + 0.6f);
+        for (int s = -1; s <= 1; s += 2) {
+            c.save();
+            c.translate(s * 19, -11);
+            c.rotate(deg(s * (-0.32f + sw * 0.38f)));
+            p.ovalInk(s * 4.6f, 0, 7.4f, 4.1f, flash ? 0xffffffff : pal(P_FIN), 1.8f);
+            if (!flash) p.ovalFill(s * 5.2f, -1, 3.6f, 1.4f, 0x55ffffff);
+            c.restore();
+        }
+        if (octoRim == null) {
+            Path r = new Path();
+            r.moveTo(9, -21);
+            r.cubicTo(18, -17, 22, -8, 20.5f, 3);
+            octoRim = r;
+        }
+        if (flash) p.fill(octoHead, 0xffffffff);
+        else {
+            p.fillShader(octoHead, octoBodyGrad(), 1);
+            // 皮肤上的深色斑点 + 右边一道背光
+            int spot = pal(P_SPOT);
+            for (float[] sp : OCTO_SPOTS) p.ovalFill(sp[0], sp[1], sp[2], sp[2] * 0.8f, spot);
+            p.stroke(octoRim, pal(P_RIM), 2.2f);
+        }
+        p.stroke(octoHead, INK, 2.3f);
+        if (!flash) {
+            c.save();
+            c.rotate(-26, -10, -14);
+            p.ovalFill(-10, -14, 5.6f, 2.6f, 0xc0ffffff);
+            c.restore();
+            p.circle(-3.2f, -18, 1.5f, 0xa0ffffff);
+            // 会呼吸发光的海蓝斑点
+            float gl = 0.6f + 0.4f * (float) Math.sin(mt * 5 + 1);
+            int gc = pal(P_GLOW);
+            p.circle(11.5f, -12, 2.6f + 0.5f * gl, Pen.rgba(gc, 0.35f * gl));
+            p.circle(11.5f, -12, 2.1f, 0xff000000 | gc);
+            p.circle(15.5f, -6.5f, 1.5f, 0xf2000000 | gc);
+            p.circle(-14.5f, -6.5f, 1.7f, 0xf2000000 | gc);
+            p.circle(11, -12.6f, 0.8f, Pen.rgba(0xffffff, 0.6f + 0.4f * gl));
+            p.ovalFill(-15, 4.5f, 3.2f, 1.9f, pal(P_CHEEK));
+            p.ovalFill(15, 4.5f, 3.2f, 1.9f, pal(P_CHEEK));
+        }
+        // 眼睛：大大的虹膜 + 两颗高光，每隔几秒眨一下
+        float bu = (mt * 0.27f + 0.13f) % 1;
+        float open = bu < 0.05f ? Math.abs(bu / 0.025f - 1) : 1;
+        if (m.dead) open = 1;
+        for (int s = -1; s <= 1; s += 2) octoEye(p, s * 8.5f, -1.5f, 6.6f, lookX, lookY, open, m.dead);
+        // 眉毛跟着游泳节奏挑一下
+        float bro = -1.2f * pk;
+        p.line(-14.4f, -9.6f + bro, -4.5f, -7.2f + bro * 0.4f, INK, 2.1f);
+        p.line(14.4f, -9.6f + bro, 4.5f, -7.2f + bro * 0.4f, INK, 2.1f);
+        // 嘟嘟嘴：喷水时嘴更圆
+        float mo = 1 + 0.25f * pk;
+        p.ovalInk(0, 7.6f, 3.6f * mo, 2.7f * mo, pal(P_MOUTH), 1.6f);
+        p.circle(-1.1f, 6.9f, 0.9f, 0x90ff9eb0);
+        c.restore();
+
+        // 头顶的海蓝能量光环
+        if (!m.dead && !flash) {
+            if (octoHaloT[octoTier] == null) octoHaloT[octoTier] = Grad.radial(0, 0, 1, new int[]{0x66000000 | pal(P_GLOW), pal(P_GLOW)}, null);
+            RadialGradient octoHalo = octoHaloT[octoTier];
+            float hy = -32 + bodyLift + (float) Math.sin(mt * 2.6f) * 1.6f;
+            float hk = 0.75f + 0.25f * (float) Math.sin(mt * 4.4f);
+            Grad.place(octoHalo, 0, hy, 17, 7);
+            p.ovalShader(0, hy, 17, 7, octoHalo, hk);
+            p.ovalStroke(0, hy, 12.5f, 3.6f, Pen.rgba(pal(P_GLOW), 0.8f * hk), 1.8f);
+            p.ovalStroke(0, hy, 12.5f, 3.6f, Pen.rgba(0xffffff, 0.55f * hk), 0.7f);
+            for (int i = 0; i < 3; i++) {
+                float a = mt * 2.2f + i * TAU / 3;
+                float sx = (float) Math.cos(a) * 12.5f, sy = hy + (float) Math.sin(a) * 3.6f;
+                if (Math.sin(a) > -0.2) sparkle(p, sx, sy, 2.2f + 0.8f * (float) Math.sin(mt * 6 + i), 0xe6ffffff);
+            }
+        }
+    }
+
+    /** 章鱼游泳的节奏“快收慢张”：ph = 划水相位（弧度）；0 = 完全张开，1 = 猛地收拢喷水 */
+    static float octoStroke(float ph) {
+        float u = (float) ((ph / TAU) % 1);
+        if (u < 0) u += 1;
+        // 前 28% 时间快速收拢，剩下的时间慢慢张开
+        float k = u < 0.28f ? u / 0.28f : 1 - (u - 0.28f) / 0.72f;
+        return k * k * (3 - 2 * k);
+    }
+
+    /** 触手被身体运动拖着的侧向偏角（弧度，正 = 往左甩），画章鱼之力时由 HeroArt 设置，画完清零 */
+    static float armLag;
+
+    /**
+     * 一条章鱼触手：沿一根脊线采样，两侧按“根粗尖细”的轮廓连成一个填充形状，再沿内侧排吸盘。
+     * 游姿像真章鱼：收拢（喷水）是从根部往尖端传过去的一道收缩波——先根部贴拢，尖端还张着，随后整束并成一根细长的流线，
+     * 尖端最后才收；慢慢张开时尖端卷起、整体随身体运动被拖得往后甩（armLag）。
+     */
+    static void octoArm(Pen p, float[] a, float mt, float ph, float pk, boolean flash) {
+        float rx = a[0], ry = a[1], spread = a[2], len = a[3], w0 = a[4], curl = a[5], aph = a[6];
+        boolean outer = a[7] > 0.5f;
+        // 收拢时触手被拉长；整束的“收缩度”沿触手滞后：根部先收，尖端晚一拍
+        float L = len * (0.9f + 0.26f * pk);
+        float seg = L / ARM_N;
+        float x = rx, y = ry, ang = spread * (1.32f - 1.2f * pk);
+        armX[0] = x;
+        armY[0] = y;
+        for (int i = 1; i <= ARM_N; i++) {
+            float u = (float) i / ARM_N;
+            float pu = octoStroke(ph - u * 1.1f);
+            float ang0 = spread * (1.32f - 1.2f * pu);
+            // 收紧的时候像一根流线型的束，几乎不摆；张开时才有行波
+            float wave = (float) Math.sin(ph * 1.15f - u * 3.2f + aph) * (0.38f - 0.28f * pu) * u;
+            float tip = u > 0.62f ? curl * (u - 0.62f) * 3.4f * (1 - 0.85f * pu) * (0.65f + 0.35f * (float) Math.sin(mt * 2.3f + aph)) : 0;
+            ang = ang0 + wave + tip + armLag * u * u;
+            // 角度以“正下方”为 0：x 方向用 -sin（正角度朝左），y 方向用 cos
+            x += -(float) Math.sin(ang) * seg;
+            y += (float) Math.cos(ang) * seg;
+            armX[i] = x;
+            armY[i] = y;
+        }
+        int n = ARM_N + 1, ne = n * 2;
+        for (int j = 0; j < n; j++) {
+            int j0 = j > 0 ? j - 1 : 0, j1 = j < n - 1 ? j + 1 : n - 1;
+            float tx = armX[j1] - armX[j0], ty = armY[j1] - armY[j0];
+            float tl = (float) Math.sqrt(tx * tx + ty * ty);
+            float nx = tl > 1e-4f ? -ty / tl : 1, ny = tl > 1e-4f ? tx / tl : 0;
+            armNx[j] = nx;
+            armNy[j] = ny;
+            float u = (float) j / (n - 1);
+            float hw = w0 * (1 - 0.8f * u) + 0.35f;
+            armEx[j] = armX[j] + nx * hw;
+            armEy[j] = armY[j] + ny * hw;
+            armEx[ne - 1 - j] = armX[j] - nx * hw;
+            armEy[ne - 1 - j] = armY[j] - ny * hw;
+        }
+        Path path = p.begin();
+        path.moveTo(armEx[0], armEy[0]);
+        for (int i = 1; i < ne - 1; i++) path.quadTo(armEx[i], armEy[i], (armEx[i] + armEx[i + 1]) * 0.5f, (armEy[i] + armEy[i + 1]) * 0.5f);
+        path.lineTo(armEx[ne - 1], armEy[ne - 1]);
+        path.close();
+        int col = flash ? 0xffffffff : outer ? pal(P_ARM_O) : pal(P_ARM_I);
+        p.fill(path, col);
+        p.stroke(path, INK, 1.9f);
+        if (flash) return;
+        // 吸盘：从根到尖越来越小，排在朝里（朝身体中线）的那一侧
+        float side = rx < 0 ? -1 : 1;
+        if (Math.abs(rx) < 6) side = -curl;
+        for (int j = 2; j < n - 1; j += 1) {
+            float u = (float) j / (n - 1);
+            float hw = w0 * (1 - 0.8f * u);
+            float sr = 1.4f * (1 - 0.6f * u) + 0.3f;
+            float sx = armX[j] + armNx[j] * hw * 0.42f * side, sy = armY[j] + armNy[j] * hw * 0.42f * side;
+            p.circle(sx, sy, sr, pal(P_SUCK));
+            if (sr > 1.05f) p.circle(sx, sy, sr * 0.4f, pal(P_SUCK_C));
+        }
+    }
+
+    /** 章鱼的大眼睛：海蓝虹膜 + 黑瞳 + 两颗高光；open < 1 时上下眼皮合拢 */
+    private static void octoEye(Pen p, float x, float y, float r, float lx, float ly, float open, boolean dead) {
+        Canvas c = p.c;
+        if (dead) {
+            // 被打死：×× 眼
+            p.line(x - r * 0.55f, y - r * 0.55f, x + r * 0.55f, y + r * 0.55f, INK, 2);
+            p.line(x - r * 0.55f, y + r * 0.55f, x + r * 0.55f, y - r * 0.55f, INK, 2);
+            return;
+        }
+        if (open < 0.18f) {
+            Path lid = p.begin();
+            lid.moveTo(x - r * 0.9f, y);
+            lid.quadTo(x, y + r * 0.55f, x + r * 0.9f, y);
+            p.stroke(lid, INK, 2);
+            return;
+        }
+        c.save();
+        c.scale(1, open, x, y);
+        p.circleInk(x, y, r, 0xffffffff, 1.8f);
+        float ix = x + lx * r * 0.36f, iy = y + ly * r * 0.36f;
+        p.circle(ix, iy, r * 0.62f, 0xff1f8a8e);
+        p.circle(ix, iy, r * 0.62f * 0.7f, 0xff2a5f66);
+        p.circle(ix, iy, r * 0.36f, INK);
+        p.circle(ix - r * 0.24f, iy - r * 0.26f, r * 0.2f, 0xffffffff);
+        p.circle(ix + r * 0.2f, iy + r * 0.18f, r * 0.09f, 0xccffffff);
+        c.restore();
+    }
+
+    // ---------- 暗红血铠 ----------
+    // 暗夜斗篷同款的“披风”造型，换成暗红：长着双角的兜帽、锯齿下摆的血色斗篷、肩头一对带尖刺的肩甲、旧金滚边，
+    // 胸前一颗跳动的血晶扣；身边绕着三颗拖着暗红墨尾的小彗星，斗篷边缘偶尔窜出一道小电弧，往上飘暗红火星。
+    private static final Path bloodBody = new Path(), bloodLining = new Path(), bloodFold = new Path();
+    private static Path bloodHood, bloodHorns, bloodPauld, bloodPauldTrim;
+    private static LinearGradient bloodCapeGrad, bloodLiningGrad, bloodPauldGrad;
+    private static RadialGradient bloodAura, bloodCore;
+    private static final float[][] BLOOD_GLINTS = {{-2.8f, 2, 0.1f}, {2.6f, 6.5f, 0.45f}, {-1.2f, 10.5f, 0.7f}, {1.8f, -3, 0.85f}};
+
+    private static void bloodPaths() {
+        if (bloodHood != null) return;
+        Path h = new Path();
+        h.moveTo(-6.5f, -11.5f);
+        h.quadTo(-7, -19.5f, 0, -21.5f);
+        h.quadTo(7, -19.5f, 6.5f, -11.5f);
+        h.close();
+        bloodHood = h;
+        Path hn = new Path();
+        for (int s = -1; s <= 1; s += 2) {
+            hn.moveTo(s * 3.6f, -17.5f);
+            hn.quadTo(s * 10.5f, -19, s * 9.8f, -28);
+            hn.quadTo(s * 6.6f, -21.8f, s * 1.8f, -20.2f);
+            hn.close();
+        }
+        bloodHorns = hn;
+        // 肩甲（右边；左边镜像）：一整片棱角分明的甲，上缘一根往外翘的尖刺
+        Path pa = new Path();
+        pa.moveTo(8, -12.5f);
+        pa.lineTo(13.5f, -14.5f);
+        pa.lineTo(20.5f, -22.5f);
+        pa.lineTo(19.2f, -14.5f);
+        pa.lineTo(22, -9.8f);
+        pa.lineTo(15.5f, -6.6f);
+        pa.lineTo(10.2f, -8.6f);
+        pa.close();
+        bloodPauld = pa;
+        Path pt = new Path();
+        pt.moveTo(11, -12);
+        pt.lineTo(19.8f, -11.2f);
+        pt.moveTo(11.6f, -9.6f);
+        pt.lineTo(15.8f, -7.4f);
+        bloodPauldTrim = pt;
+        bloodCapeGrad = Grad.linear(0, -14, 0, 19, new int[]{0xff7a1226, 0xff480a18, 0xff1c030a}, new float[]{0, 0.45f, 1});
+        bloodLiningGrad = Grad.linear(0, -10, 0, 19, 0xff5a0a18, 0xffb42038);
+        bloodPauldGrad = Grad.linear(8, -22, 20, -6, new int[]{0xffb02038, 0xff6a0c1c, 0xff2a040c}, new float[]{0, 0.5f, 1});
+        bloodAura = Grad.radial(0, 0, 1, new int[]{0x8cc02a44, 0x3d701428, 0x00701428}, new float[]{0.05f, 0.55f, 1});
+        bloodCore = Grad.radial(0, 0, 1, new int[]{0xfff4c0c8, 0xffe0405a, 0xff901428, 0x00901428}, new float[]{0, 0.3f, 0.6f, 1});
+    }
+
+    static void bloodItem(Pen p, float x, float y, float t) {
+        bloodPaths();
+        Canvas c = p.c;
+        float bob = (float) Math.sin(t * 2.6f + x * 0.05f) * 2.2f;
+        float cy = y - 20 + bob;
+        c.save();
+        c.translate(x, cy);
+        float beat = (t * 1.6f) % 1;
+        float hb = beat < 0.12f ? (float) Math.sin(beat / 0.12f * PI) : beat > 0.22f && beat < 0.34f ? 0.6f * (float) Math.sin((beat - 0.22f) / 0.12f * PI) : 0;
+        float pulse = 0.75f + 0.25f * (float) Math.sin(t * 3.2f) + 0.25f * hb;
+        Grad.place(bloodAura, 0, 2, 32, 32);
+        p.circleShader(0, 2, 32, bloodAura, Math.min(1, pulse));
+        // 身后半圈的小彗星
+        bloodComets(p, t, false);
+
+        c.save();
+        c.rotate((float) Math.sin(t * 1.8f) * 4, 0, -14);
+        float w1 = (float) Math.sin(t * 3.1f), w2 = (float) Math.sin(t * 3.1f + 1.7f), w3 = (float) Math.sin(t * 3.1f + 3.4f);
+        // 兜帽上的双角（画在兜帽后面）
+        p.fillShader(bloodHorns, bloodPauldGrad, 1);
+        p.stroke(bloodHorns, INK, 1.3f);
+        p.fill(bloodHood, 0xff3a0a16);
+        p.stroke(bloodHood, INK, 1.4f);
+        // 锯齿下摆的斗篷
+        Path b = bloodBody;
+        b.rewind();
+        b.moveTo(-4.5f, -13);
+        b.cubicTo(-9, -12.5f, -12.5f, -9, -12.5f, -4);
+        b.cubicTo(-12.5f, 2, -15 + w1 * 0.8f, 8, -16.5f + w1 * 1.2f, 15);
+        b.lineTo(-13, 11.5f + w1 * 0.8f);
+        b.lineTo(-9.5f + w1 * 0.4f, 18 + w2 * 0.8f);
+        b.lineTo(-5.5f, 12.5f + w2 * 0.6f);
+        b.lineTo(0, 19.5f + w2 * 0.6f);
+        b.lineTo(5.5f, 12.5f + w3 * 0.6f);
+        b.lineTo(9.5f + w3 * 0.4f, 18 + w3 * 0.8f);
+        b.lineTo(13, 11.5f + w3 * 0.8f);
+        b.lineTo(16.5f + w3 * 1.2f, 15);
+        b.cubicTo(15 + w3 * 0.8f, 8, 12.5f, 2, 12.5f, -4);
+        b.cubicTo(12.5f, -9, 9, -12.5f, 4.5f, -13);
+        b.close();
+        p.fillShader(b, bloodCapeGrad, 1);
+        // 衣褶
+        Path f = bloodFold;
+        f.rewind();
+        f.moveTo(-9, -3);
+        f.quadTo(-11, 6, -12.5f + w1, 11 + w1);
+        f.moveTo(9, -3);
+        f.quadTo(11, 6, 12.5f + w3, 11 + w3);
+        p.stroke(f, 0x66e0405a, 1.1f);
+        // 内衬（亮一点的血红），下沿跟着下摆的锯齿走
+        Path l = bloodLining;
+        l.rewind();
+        l.moveTo(-3, -11.5f);
+        l.quadTo(-6.5f, 3, -9.5f + w1 * 0.4f, 18 + w2 * 0.8f);
+        l.lineTo(-5.5f, 12.5f + w2 * 0.6f);
+        l.lineTo(0, 19.5f + w2 * 0.6f);
+        l.lineTo(5.5f, 12.5f + w3 * 0.6f);
+        l.lineTo(9.5f + w3 * 0.4f, 18 + w3 * 0.8f);
+        l.quadTo(6.5f, 3, 3, -11.5f);
+        l.close();
+        p.fillShader(l, bloodLiningGrad, 1);
+        for (float[] s : BLOOD_GLINTS) {
+            float k = 0.5f + 0.5f * (float) Math.sin(t * 4 + s[2] * TAU);
+            p.circle(s[0], s[1], 0.6f + 0.6f * k, Pen.rgba(0xffd0d6, 0.4f + 0.55f * k));
+        }
+        p.stroke(l, 0xccd9a441, 1.1f); // 旧金滚边
+        p.stroke(b, INK, 1.6f);
+        // 血晶扣：金边 + 一颗跳动的血色宝石
+        p.circle(0, -11.5f, 4.5f, 0xffa87a28);
+        p.circle(0, -11.5f, 3.5f, 0xff3a0610);
+        float cr = 3.4f * (1 + 0.28f * hb);
+        Grad.place(bloodCore, 0, -11.5f, cr * 2.2f, cr * 2.2f);
+        p.circleShader(0, -11.5f, cr * 2.2f, bloodCore, 0.8f + 0.2f * hb);
+        p.circle(-0.9f, -12.4f, 0.9f, 0xffffffff);
+        // 肩头一对带尖刺的肩甲
+        for (int s = -1; s <= 1; s += 2) {
+            c.save();
+            if (s < 0) c.scale(-1, 1);
+            p.fillShader(bloodPauld, bloodPauldGrad, 1);
+            p.stroke(bloodPauldTrim, 0xccd9a441, 1.1f);
+            p.stroke(bloodPauld, INK, 1.5f);
+            p.line(13.5f, -14.2f, 19.4f, -20.4f, 0x99ffc0c8, 1);
+            c.restore();
+        }
+        c.restore();
+
+        // 身前半圈的小彗星 + 星芒
+        bloodComets(p, t, true);
+        float tw = (float) Math.sin(t * 2.3f);
+        if (tw > 0) sparkle(p, 13, -14, 1.5f + 4 * tw * tw, Pen.rgba(0xffc0c8, 0.4f + 0.6f * tw));
+        float tw2 = (float) Math.sin(t * 2.3f + 2.2f);
+        if (tw2 > 0) sparkle(p, -15, 9, 1.2f + 3.2f * tw2 * tw2, Pen.rgba(0xe0405a, 0.4f + 0.6f * tw2));
+        // 斗篷边缘偶尔噼啪窜出一道小电弧（每 0.4 秒换一处）
+        int slot = (int) Math.floor(t / 0.4f + x * 0.01f);
+        float u = (t / 0.4f + x * 0.01f) - slot;
+        if (u < 0.5f) {
+            float a = Bolt.hash(slot, 4.4f) * TAU;
+            float ca = (float) Math.cos(a), sa = (float) Math.sin(a);
+            Bolt.blood(p, ca * 18, sa * 17 + 1, ca * 27, sa * 25 + 1, 0.9f, 1 - u * 2, slot * 3.7f, t);
+        }
+        c.restore();
+        // 往上飘的暗红火星
+        for (int i = 0; i < 3; i++) {
+            float k = (t * 0.75f + i * 0.33f) % 1;
+            float ex = x + (float) Math.sin(t * 2.6f + i * 2.3f) * (6 + k * 8) + (i - 1) * 6;
+            float ey = cy - 22 - k * 22;
+            p.circle(ex, ey, 1.5f * (1 - k) + 0.4f, Pen.rgba(i == 1 ? 0xf0a0ac : 0xb01c30, 1 - k));
+        }
+    }
+
+    /** 绕着血铠转的三颗小彗星（淡粉的头 + 一串越来越淡的暗红墨点），front = 只画转到前面的那几颗 */
+    private static void bloodComets(Pen p, float t, boolean front) {
+        for (int i = 0; i < 3; i++) {
+            float a = t * 1.6f + i * TAU / 3;
+            boolean isFront = Math.sin(a) > 0;
+            if (isFront != front) continue;
+            float depth = 0.6f + 0.4f * (float) Math.sin(a);
+            for (int k = 5; k >= 0; k--) {
+                float ak = a - k * 0.13f;
+                float ox = (float) Math.cos(ak) * 21, oy = (float) Math.sin(ak) * 7 + 3;
+                if (k == 0) {
+                    p.circle(ox, oy, 1.9f * depth + 0.4f, Pen.rgba(0xffe8ec, depth));
+                    p.circle(ox, oy, 3.4f * depth, Pen.rgba(0xe0405a, 0.4f * depth));
+                } else {
+                    p.circle(ox, oy, (1.7f - k * 0.2f) * depth, Pen.rgba(0x3a0610, (0.6f - k * 0.1f) * depth));
+                }
+            }
+        }
+    }
+
+    // ---------- 倒霉蘑菇 ----------
+    // 紫黑色的毒蘑菇：伞盖上几颗发光的毒绿斑点，伞褶一圈细线，淡紫色的蘑菇柄上一张哭丧脸，头上飘着一小朵乌云
+    private static Path doomCap, doomGills, doomCloud;
+    private static LinearGradient doomCapGrad, doomStemGrad;
+    private static RadialGradient doomAura;
+    private static final float[][] DOOM_SPOTS = {{-6.5f, -10.5f, 2.2f}, {3.5f, -13.5f, 1.8f}, {8.5f, -8, 1.6f}, {-1, -8.5f, 1.3f}, {-10, -6, 1.2f}};
+
+    private static void doomPaths() {
+        if (doomCap != null) return;
+        Path c = new Path();
+        c.moveTo(-13, -4);
+        c.cubicTo(-13.5f, -13, -7, -17.5f, 0, -17.5f);
+        c.cubicTo(7, -17.5f, 13.5f, -13, 13, -4);
+        c.quadTo(9.5f, -2.2f, 6.5f, -3.4f);
+        c.quadTo(3.2f, -1.8f, 0, -3.2f);
+        c.quadTo(-3.2f, -1.8f, -6.5f, -3.4f);
+        c.quadTo(-9.5f, -2.2f, -13, -4);
+        c.close();
+        doomCap = c;
+        Path g = new Path();
+        for (int i = -4; i <= 4; i++) {
+            g.moveTo(i * 2.6f, -3.2f + Math.abs(i) * 0.1f);
+            g.lineTo(i * 1.2f, -1.2f);
+        }
+        doomGills = g;
+        Path cl = new Path();
+        cl.addCircle(-4, 0, 3.4f, Path.Direction.CW);
+        cl.addCircle(0.5f, -1.8f, 4.2f, Path.Direction.CW);
+        cl.addCircle(5, 0.2f, 3.2f, Path.Direction.CW);
+        cl.addRect(-4, 0, 5, 3.2f, Path.Direction.CW);
+        doomCloud = cl;
+        doomCapGrad = Grad.linear(0, -17.5f, 0, -3, new int[]{0xffa25ad0, 0xff6a2a98, 0xff34104e}, new float[]{0, 0.45f, 1});
+        doomStemGrad = Grad.linear(-5, 0, 5, 0, 0xffeee4f6, 0xffc4b0d8);
+        doomAura = Grad.radial(0, 0, 1, new int[]{0x887a3aa8, 0x307a3aa8, 0x007a3aa8}, new float[]{0.05f, 0.55f, 1});
+    }
+
+    /** 蘑菇本体（原点在蘑菇柄底部往上 0..-18 的位置），HUD 贴图也用它；sway = 伞盖摇摆角度（度） */
+    static void doomShroom(Pen p, float sway) {
+        doomPaths();
+        Canvas c = p.c;
+        p.rrShader(-4.6f, -5, 9.2f, 12, 4, doomStemGrad, 1);
+        p.rrStroke(-4.6f, -5, 9.2f, 12, 4, INK, 1.5f);
+        // 哭丧脸：八字眉、豆豆眼、往下撇的嘴、一滴眼泪
+        p.line(-3.2f, 0.5f, -1.1f, -0.5f, INK, 1);
+        p.line(3.2f, 0.5f, 1.1f, -0.5f, INK, 1);
+        p.circle(-1.9f, 1.8f, 0.8f, INK);
+        p.circle(1.9f, 1.8f, 0.8f, INK);
+        Path m = p.begin();
+        m.moveTo(-1.6f, 5);
+        m.quadTo(0, 3.6f, 1.6f, 5);
+        p.stroke(m, INK, 1);
+        p.ovalFill(2.9f, 3.2f, 0.6f, 0.9f, 0xcc8ad8ff);
+        c.save();
+        c.rotate(sway, 0, -4);
+        p.fillShader(doomCap, doomCapGrad, 1);
+        p.stroke(doomGills, 0x66e6d0ff, 0.8f);
+        for (float[] sp : DOOM_SPOTS) {
+            p.circle(sp[0], sp[1], sp[2] + 0.9f, 0x44c0ff5a);
+            p.circle(sp[0], sp[1], sp[2], 0xffb0ec4e);
+        }
+        p.stroke(doomCap, INK, 1.6f);
+        p.ovalFill(-6, -14.5f, 3.2f, 1.4f, 0x99ffffff);
+        c.restore();
+    }
+
+    static void doomItem(Pen p, float x, float y, float t) {
+        doomPaths();
+        Canvas c = p.c;
+        // 蘑菇自己有气无力地晃，偶尔打个寒战
+        float shiver = (t * 0.45f + x * 0.01f) % 1 < 0.08f ? (float) Math.sin(t * 70) * 3 : 0;
+        float sway = (float) Math.sin(t * 1.7f + x * 0.03f) * 6 + shiver;
+        c.save();
+        c.translate(x, y - 7);
+        Grad.place(doomAura, 0, -6, 26, 26);
+        p.circleShader(0, -6, 26, doomAura, 0.75f + 0.25f * (float) Math.sin(t * 2.6f));
+        doomShroom(p, sway);
+        // 头顶一小朵乌云，飘着毛毛雨
+        float cy = -27 + (float) Math.sin(t * 2.1f) * 1.2f;
+        c.save();
+        c.translate((float) Math.sin(t * 0.9f) * 2, cy);
+        p.fill(doomCloud, 0xe6625a70);
+        c.restore();
+        for (int i = 0; i < 3; i++) {
+            float u = (t * 1.6f + i * 0.33f) % 1;
+            float rx = (i - 1) * 3.4f + (float) Math.sin(t * 0.9f) * 2;
+            float ry = cy + 4 + u * 9;
+            p.line(rx, ry, rx - 0.6f, ry + 2.2f, Pen.rgba(0x8ab4ff, 1 - u), 1);
+        }
+        c.restore();
+        // 往上飘的孢子
+        for (int i = 0; i < 4; i++) {
+            float u = (t * 0.55f + i * 0.25f) % 1;
+            float sx = x + (float) Math.sin(t * 1.8f + i * 1.9f) * (7 + u * 6) + (i - 1.5f) * 4;
+            float sy = y - 14 - u * 22;
+            p.circle(sx, sy, 1.3f * (1 - u) + 0.4f, Pen.rgba(i % 2 == 0 ? 0xb0ec4e : 0xc89aff, 0.9f * (1 - u)));
+        }
+    }
+
+    // ---------- 随机宝箱 ----------
+    // 木头宝箱：拱形箱盖、金色包边和铆钉、问号锁扣；每隔一会儿箱盖自己咔哒咔哒抖两下，从缝里漏出金光
+    private static Path chestLid, chestLidBand, chestRays, chestQ;
+    private static LinearGradient chestWood, chestLidWood;
+    private static RadialGradient chestAura, chestRayGrad;
+
+    private static void chestPaths() {
+        if (chestLid != null) return;
+        Path l = new Path();
+        l.moveTo(-14, 0);
+        l.lineTo(-14, -5);
+        l.cubicTo(-14, -12, -7, -14, 0, -14);
+        l.cubicTo(7, -14, 14, -12, 14, -5);
+        l.lineTo(14, 0);
+        l.close();
+        chestLid = l;
+        Path b = new Path();
+        for (int s = -1; s <= 1; s += 2) {
+            b.moveTo(s * 9.5f, 0);
+            b.lineTo(s * 9.5f, -12.6f);
+            b.lineTo(s * 6.5f, -13.6f);
+            b.lineTo(s * 6.5f, 0);
+            b.close();
+        }
+        chestLidBand = b;
+        Path r = new Path();
+        for (int i = 0; i < 7; i++) {
+            float a = -PI / 2 + (i - 3) * 0.32f;
+            float a0 = a - 0.08f, a1 = a + 0.08f;
+            r.moveTo(0, 0);
+            r.lineTo((float) Math.cos(a0) * 34, (float) Math.sin(a0) * 34);
+            r.lineTo((float) Math.cos(a1) * 34, (float) Math.sin(a1) * 34);
+            r.close();
+        }
+        chestRays = r;
+        Path q = new Path();
+        q.moveTo(-2.1f, -12.6f);
+        q.cubicTo(-2.1f, -14.9f, 2.2f, -14.9f, 2.2f, -12.7f);
+        q.cubicTo(2.2f, -11.2f, 0, -11.3f, 0, -10.1f);
+        chestQ = q;
+        chestWood = Grad.linear(0, -12, 0, 0, 0xffb8743e, 0xff7a4420);
+        chestLidWood = Grad.linear(0, -14, 0, 0, 0xffcc8a4e, 0xff94582c);
+        chestRayGrad = Grad.radial(0, 0, 34, new int[]{0xccfff2a8, 0x00ffd65c}, null);
+        chestAura = Grad.radial(0, 0, 1, new int[]{0x99ffe27a, 0x33ffb02e, 0x00ffb02e}, new float[]{0.05f, 0.55f, 1});
+    }
+
+    static void chestItem(Pen p, float x, float y, float t) {
+        chestPaths();
+        Canvas c = p.c;
+        // 每 1.9 秒抖一下：箱子蹦一下、箱盖掀开一条缝
+        float u = (t * 0.53f + x * 0.007f) % 1;
+        float rat = u < 0.2f ? (float) Math.sin(u / 0.2f * PI) : 0;
+        float hop = -2.5f * rat * Math.abs((float) Math.sin(u / 0.2f * PI * 3));
+        float cy = y - 2 + hop;
+        c.save();
+        c.translate(x, cy);
+        Grad.place(chestAura, 0, -8, 30, 30);
+        p.circleShader(0, -8, 30, chestAura, 0.65f + 0.25f * (float) Math.sin(t * 3) + 0.3f * rat);
+        // 掀开时从缝里漏出来的金光
+        float open = rat;
+        if (open > 0.05f) {
+            c.save();
+            c.translate(0, -12);
+            c.scale(1, 0.6f + 0.6f * open);
+            p.fillShader(chestRays, chestRayGrad, open);
+            c.restore();
+        }
+        // 箱体
+        p.rrShader(-13, -12, 26, 12, 2.5f, chestWood, 1);
+        p.line(-12, -6, 12, -6, 0x66522a12, 1);
+        p.rr(-9.5f, -12, 3, 12, 0.8f, 0xffe8b23a);
+        p.rr(6.5f, -12, 3, 12, 0.8f, 0xffe8b23a);
+        p.rrStroke(-13, -12, 26, 12, 2.5f, INK, 1.7f);
+        // 箱盖（绕后沿转）
+        c.save();
+        c.translate(0, -12);
+        c.rotate(-10 * open + (float) Math.sin(u * 60) * 3 * rat, -13, 0);
+        if (open > 0.05f) p.rr(-12, -1.2f, 24, 2.4f, 1, Pen.rgba(0xfff2a8, open));
+        p.fillShader(chestLid, chestLidWood, 1);
+        p.fill(chestLidBand, 0xffe8b23a);
+        p.line(-12, -7, 12, -7, 0x55522a12, 1);
+        p.stroke(chestLid, INK, 1.7f);
+        p.line(-10, -11.2f, -4, -13, 0x80ffffff, 1.2f);
+        c.restore();
+        // 问号锁扣
+        p.rrInk(-4, -15.5f, 8, 9, 2, 0xfff2c94a, 1.4f);
+        p.stroke(chestQ, 0xff6a3a10, 1.6f);
+        p.circle(0, -8.4f, 0.95f, 0xff6a3a10);
+        // 铆钉
+        for (int s = -1; s <= 1; s += 2) p.circle(s * 11.5f, -2.5f, 1.1f, 0xfffff2a8);
+        c.restore();
+        // 一闪一闪的星
+        for (int i = 0; i < 3; i++) {
+            float ph = (t * 0.8f + i * 0.33f) % 1;
+            float k = (float) Math.sin(ph * PI);
+            k *= k;
+            if (k < 0.05f) continue;
+            float sx = x + (i == 0 ? -15 : i == 1 ? 14 : 4), sy = cy + (i == 0 ? -20 : i == 1 ? -16 : -28);
+            sparkle(p, sx, sy, 1.4f + 3 * k, Pen.rgba(0xfff2a8, 0.4f + 0.6f * k));
+        }
     }
 
     static void eye(Pen p, float x, float y, float r, float lx, float ly) {

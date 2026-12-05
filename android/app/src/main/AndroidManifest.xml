@@ -1,7 +1,8 @@
 <?xml version="1.0" encoding="utf-8"?>
 <manifest xmlns:android="http://schemas.android.com/apk/res/android">
 
-    <!-- 不需要任何权限：游戏完全离线，加速度计不需要权限 -->
+    <!-- 游戏完全离线，加速度计不需要权限；震动只要普通权限 VIBRATE（安装时自动授予，设置里可以关） -->
+    <uses-permission android:name="android.permission.VIBRATE" />
 
     <application
         android:allowBackup="false"

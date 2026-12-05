@@ -12,7 +12,7 @@ import io.github.capsopasme.tuya.game.Snd;
 
 /** 音效：启动时在后台线程离线合成成 WAV，交给 SoundPool（原生混音、低延迟）。 */
 final class Sfx {
-    private static final int VERSION = 3; // 合成配方改了就加一，让缓存的 WAV 重新生成
+    private static final int VERSION = 4; // 合成配方改了就加一，让缓存的 WAV 重新生成
     private final SoundPool pool;
     private final int[] ids = new int[Snd.COUNT];
     // 按 SoundPool 的 sampleId 记录加载完成（回调可能比 load() 返回还早，所以不按音效编号记）
@@ -57,7 +57,28 @@ final class Sfx {
         if (!enabled || id < 0 || id >= ids.length) return;
         int sid = ids[id];
         if (sid <= 0 || sid >= done.length || !done[sid]) return;
-        pool.play(sid, 1f, 1f, id == Snd.CLICK ? 0 : 1, 0, 1f);
+        pool.play(sid, 1f, 1f, id == Snd.CLICK ? 0 : epic(id) ? 2 : 1, 0, 1f);
+    }
+
+    /** 史诗道具 / 宝箱 / 血遁转场这些长音效：同时发声数超限时最后才被顶掉 */
+    private static boolean epic(int id) {
+        switch (id) {
+            case Snd.WINGS:
+            case Snd.DARKWINGS:
+            case Snd.CLOAK:
+            case Snd.DRAGON:
+            case Snd.BLOOD:
+            case Snd.BLOOD_OUT:
+            case Snd.BLOOD_END:
+            case Snd.CHEST:
+            case Snd.CHEST_PLAIN:
+            case Snd.CURSE:
+            case Snd.OCTOPUS:
+            case Snd.REVIVE:
+                return true;
+            default:
+                return false;
+        }
     }
 
     void release() {

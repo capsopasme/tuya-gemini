@@ -1,0 +1,343 @@
+package io.github.capsopasme.tuya.app;
+
+import android.content.Context;
+import android.os.SystemClock;
+import android.os.VibrationEffect;
+import android.os.Vibrator;
+import android.os.VibratorManager;
+import android.util.Log;
+
+import io.github.capsopasme.tuya.game.Snd;
+
+/**
+ * 震动：游戏逻辑只发音效事件（{@link Snd}），这里把它们翻译成手机的震动。
+ * <p>
+ * 适配小米 13（HyperOS，X 轴线性马达）一类的设备，同时在老设备上优雅降级：
+ * <ul>
+ *   <li>能调振幅（{@code hasAmplitudeControl}）：用带振幅的波形，一个事件是一串强弱不同的脉冲（心跳、衰减、渐强……）；</li>
+ *   <li>不能调振幅：同一串脉冲折成“开 / 关”节拍，太弱的脉冲直接丢掉，免得变成一团嗡嗡声；</li>
+ *   <li>轻“点”（按钮、踩怪）优先用系统预设的 TICK / CLICK / HEAVY_CLICK（线性马达上最脆、最干净），不支持就退回短波形；</li>
+ *   <li>没有振动马达：整个功能关闭，设置里显示“不支持”；</li>
+ *   <li>需要的权限只有 VIBRATE（普通权限，装上自动授予）；用默认用途发震动，不受“触摸反馈”开关影响，只受系统总开关 / 勿扰 / 省电影响。</li>
+ * </ul>
+ * 同一帧里的多个事件只选优先级最高的一个播（开宝箱的同时飞起来，只震更大的那个）；
+ * 正在播一段大的时候，小的“点”不会把它打断；同一种“点”有最小间隔，不会一直哒哒哒。
+ */
+final class Haptics {
+    private static final String TAG = "tuya";
+
+    /** 一个震动：交替的（时长 ms，振幅 0..255，0 = 停）。prio 越大越不容易被打断；gap = 同一事件两次之间最少隔多少毫秒 */
+    private static final class Cue {
+        final long[] ms;
+        final int[] amp;
+        final int prio;
+        final long gap;
+        final int predefined; // 轻“点”优先用的系统预设（-1 = 没有）
+        final long total;
+        VibrationEffect effect;
+        boolean usePredefined;
+        long last = -1_000_000;
+
+        Cue(int prio, long gap, int predefined, int... pairs) {
+            this.prio = prio;
+            this.gap = gap;
+            this.predefined = predefined;
+            int n = pairs.length / 2;
+            ms = new long[n];
+            amp = new int[n];
+            long t = 0;
+            for (int i = 0; i < n; i++) {
+                ms[i] = pairs[i * 2];
+                amp[i] = pairs[i * 2 + 1];
+                t += ms[i];
+            }
+            total = t;
+        }
+    }
+
+    private final Vibrator vib;
+    private final boolean has, ampControl;
+    private final Cue[] cues = new Cue[Snd.COUNT];
+    private Cue cueClick, cueConfirm, cueOcto2, cueOcto1, cueOcto0;
+
+    volatile boolean enabled = true;
+
+    // 正在播的那一段：到什么时候、优先级多少
+    private long busyUntil;
+    private int busyPrio;
+    // 同一帧里挑出来要播的
+    private Cue pending;
+    private Cue lastPlayed;
+
+    Haptics(Context ctx) {
+        Vibrator v = null;
+        try {
+            VibratorManager vm = (VibratorManager) ctx.getSystemService(Context.VIBRATOR_MANAGER_SERVICE);
+            if (vm != null) v = vm.getDefaultVibrator();
+        } catch (RuntimeException e) {
+            Log.w(TAG, "取不到振动器", e);
+        }
+        vib = v;
+        has = v != null && v.hasVibrator();
+        ampControl = has && v.hasAmplitudeControl();
+        if (!has) return;
+        define();
+        // 轻“点”用系统预设：先问一下设备支不支持（支持的才用）
+        try {
+            int[] ids = {VibrationEffect.EFFECT_TICK, VibrationEffect.EFFECT_CLICK, VibrationEffect.EFFECT_HEAVY_CLICK};
+            int[] ok = vib.areEffectsSupported(ids);
+            boolean tick = ok.length > 0 && ok[0] == Vibrator.VIBRATION_EFFECT_SUPPORT_YES;
+            boolean click = ok.length > 1 && ok[1] == Vibrator.VIBRATION_EFFECT_SUPPORT_YES;
+            boolean heavy = ok.length > 2 && ok[2] == Vibrator.VIBRATION_EFFECT_SUPPORT_YES;
+            for (Cue c : all()) {
+                if (c == null) continue;
+                c.usePredefined = c.predefined == VibrationEffect.EFFECT_TICK ? tick : c.predefined == VibrationEffect.EFFECT_CLICK ? click
+                        : c.predefined == VibrationEffect.EFFECT_HEAVY_CLICK && heavy;
+            }
+        } catch (RuntimeException e) {
+            Log.w(TAG, "查询预设震动失败，用波形", e);
+        }
+        for (Cue c : all()) if (c != null) c.effect = build(c);
+    }
+
+    private java.util.List<Cue> all() {
+        java.util.ArrayList<Cue> l = new java.util.ArrayList<>();
+        for (Cue c : cues) l.add(c);
+        l.add(cueClick);
+        l.add(cueConfirm);
+        l.add(cueOcto0);
+        l.add(cueOcto1);
+        l.add(cueOcto2);
+        return l;
+    }
+
+    boolean supported() {
+        return has;
+    }
+
+    // ---------- 震动表 ----------
+    private static final int TICK = VibrationEffect.EFFECT_TICK, CLICK = VibrationEffect.EFFECT_CLICK, HEAVY = VibrationEffect.EFFECT_HEAVY_CLICK, NONE = -1;
+
+    private void define() {
+        // 优先级：1 = 轻点 / 节拍；2 = 一般；3 = 重一点；4 = 大场面（史诗道具、死亡）
+        cueClick = new Cue(1, 0, TICK, 10, 90);
+        cueConfirm = new Cue(4, 0, NONE, 14, 120, 40, 0, 16, 170, 40, 0, 22, 220);
+        // 平台 / 弹跳 / 怪物
+        cues[Snd.SPRING] = new Cue(2, 0, NONE, 22, 170);
+        cues[Snd.TRAMP] = new Cue(2, 0, NONE, 18, 210, 22, 0, 30, 140);
+        cues[Snd.BREAK] = new Cue(1, 90, TICK, 10, 80);
+        cues[Snd.CRUMBLE] = new Cue(1, 110, TICK, 12, 100);
+        cues[Snd.STOMP] = new Cue(2, 0, CLICK, 16, 150);
+        cues[Snd.MDIE] = new Cue(1, 80, TICK, 10, 90);
+        cues[Snd.SMASH] = new Cue(1, 110, CLICK, 16, 130);
+        cues[Snd.ZAP] = new Cue(1, 130, TICK, 8, 110);
+        // 受伤 / 死亡
+        cues[Snd.HIT] = new Cue(4, 0, HEAVY, 45, 255, 40, 0, 70, 200, 50, 0, 40, 100);
+        cues[Snd.FALL] = new Cue(3, 0, NONE, 60, 200, 40, 0, 50, 150, 60, 0, 40, 100, 80, 0, 30, 60);
+        cues[Snd.HOLE] = new Cue(3, 0, NONE, 20, 120, 30, 0, 20, 150, 25, 0, 20, 180, 20, 0, 30, 220);
+        cues[Snd.ABDUCT] = new Cue(3, 0, NONE, 40, 50, 40, 80, 40, 110, 40, 140, 40, 170, 40, 200, 60, 230);
+        cues[Snd.OVER] = new Cue(4, 0, NONE, 80, 230, 90, 0, 140, 150);
+        // 果实
+        cues[Snd.PICKUP] = new Cue(2, 0, NONE, 14, 120, 30, 0, 20, 160);
+        cues[Snd.LIFE] = new Cue(3, 0, NONE, 15, 110, 40, 0, 18, 150, 40, 0, 25, 190);
+        cues[Snd.REVIVE] = new Cue(4, 0, NONE, 60, 230, 50, 0, 25, 140, 35, 0, 18, 100);
+        cues[Snd.LUCK] = new Cue(3, 0, NONE, 10, 90, 30, 0, 10, 110, 30, 0, 10, 130, 30, 0, 12, 160);
+        // 飞行节拍（轻，随扇翅 / 喷水 / 雷声的节奏）
+        cues[Snd.FLAP] = new Cue(1, 150, NONE, 15, 55);
+        cues[Snd.DARKFLAP] = new Cue(1, 150, NONE, 22, 80);
+        cues[Snd.DRAGONFLAP] = new Cue(1, 150, NONE, 30, 95);
+        cues[Snd.THUNDER] = new Cue(1, 150, NONE, 28, 110, 14, 0, 18, 70);
+        cues[Snd.OCTOJET] = new Cue(1, 150, NONE, 14, 60);
+        // 史诗道具：每一件一种“手感”
+        cues[Snd.WINGS] = new Cue(4, 0, NONE, 25, 90, 25, 140, 30, 190, 60, 230, 50, 150, 60, 90);
+        cues[Snd.DARKWINGS] = new Cue(4, 0, NONE, 40, 180, 30, 0, 70, 255, 40, 0, 120, 140, 40, 60);
+        cues[Snd.CLOAK] = new Cue(4, 0, NONE, 20, 110, 55, 0, 14, 130, 55, 0, 14, 150, 55, 0, 18, 170, 90, 0, 40, 60);
+        cues[Snd.DRAGON] = new Cue(4, 0, HEAVY, 30, 120, 20, 150, 30, 190, 40, 230, 120, 255, 100, 200, 120, 140, 80, 90, 60, 50);
+        cues[Snd.BOOM] = new Cue(4, 0, HEAVY, 40, 255, 30, 0, 60, 210, 40, 0, 50, 120);
+        cues[Snd.BLOOD] = bloodIn();
+        cues[Snd.BLOOD_OUT] = bloodOut();
+        cues[Snd.BLOOD_END] = bloodEnd();
+        cues[Snd.CHEST] = new Cue(4, 0, NONE, 16, 200, 60, 0, 12, 120, 40, 0, 12, 140, 40, 0, 12, 160, 40, 0, 16, 190);
+        cues[Snd.CHEST_PLAIN] = new Cue(2, 0, NONE, 16, 170, 70, 0, 14, 120);
+        cues[Snd.CURSE] = new Cue(4, 0, HEAVY, 70, 255, 50, 0, 60, 200, 70, 0, 60, 140, 80, 0, 50, 90);
+        cues[Snd.DOOM] = new Cue(3, 0, NONE, 25, 140, 25, 0, 25, 120, 35, 0, 25, 140, 45, 0, 25, 100);
+        // 章鱼之力：越强的一档震得越实
+        cueOcto0 = new Cue(3, 0, NONE, 14, 110, 40, 0, 12, 70);
+        cueOcto1 = new Cue(3, 0, NONE, 14, 150, 40, 0, 12, 110, 30, 0, 10, 80);
+        cueOcto2 = new Cue(3, 0, NONE, 14, 190, 40, 0, 12, 140, 30, 0, 10, 100, 30, 0, 8, 70);
+        cues[Snd.OCTOPUS] = cueOcto2;
+    }
+
+    /**
+     * 披上血铠：转场约 1.1 秒（慢动作）：越来越快的心跳聚气，最后一记重锤（墨爆），余震散开。
+     * 时间点和 {@link io.github.capsopasme.tuya.game.C#BLOOD_INTRO_REAL} 对齐。
+     */
+    private static Cue bloodIn() {
+        // 心跳（咚—咚）：每一下的间隔越来越短、越来越重
+        int[] t = {80, 420, 750, 900, 960}; // 和画面里小海星的三记心跳、音效的心跳对齐
+        int[] a = {80, 115, 155, 190, 215};
+        int n = t.length;
+        int[] p = new int[(n * 3 + 8) * 2];
+        int k = 0;
+        long at = 0;
+        for (int i = 0; i < n; i++) {
+            if (t[i] > at) {
+                p[k++] = (int) (t[i] - at);
+                p[k++] = 0;
+                at = t[i];
+            }
+            p[k++] = 22;
+            p[k++] = a[i];
+            p[k++] = 46;
+            p[k++] = 0;
+            p[k++] = 18;
+            p[k++] = a[i] * 3 / 4;
+            at += 22 + 46 + 18;
+        }
+        long burst = (long) (io.github.capsopasme.tuya.game.C.BLOOD_INTRO_REAL * 1000);
+        if (burst > at) {
+            p[k++] = (int) (burst - at);
+            p[k++] = 0;
+        }
+        // 墨爆：重锤 + 两次余震
+        p[k++] = 80;
+        p[k++] = 255;
+        p[k++] = 50;
+        p[k++] = 0;
+        p[k++] = 70;
+        p[k++] = 200;
+        p[k++] = 60;
+        p[k++] = 0;
+        p[k++] = 60;
+        p[k++] = 140;
+        p[k++] = 70;
+        p[k++] = 0;
+        p[k++] = 50;
+        p[k++] = 80;
+        return new Cue(4, 0, NONE, java.util.Arrays.copyOf(p, k));
+    }
+
+    /**
+     * 血遁散去的收势（慢动作约 1.1 真实秒）：电弧噼啪的小震越来越密、越来越实，像蓄力。
+     * 到点接 {@link #bloodEnd()}（雷爆）。
+     */
+    private static Cue bloodOut() {
+        int[] p = new int[64];
+        int k = 0;
+        long at = 0;
+        long span = (long) (io.github.capsopasme.tuya.game.C.BLOOD_OUT_T / 0.55 * 1000) - 60; // 收势的真实时长（流速从 1 降到 0.3，平均约 0.55）
+        int n = 11;
+        for (int i = 0; i < n; i++) {
+            double u = (double) i / (n - 1);
+            long start = (long) (span * (1 - Math.pow(1 - u, 1.6))); // 越来越密
+            int amp = (int) (70 + 120 * u);
+            int dur = (int) (9 + 8 * u);
+            if (start > at) {
+                p[k++] = (int) (start - at);
+                p[k++] = 0;
+                at = start;
+            }
+            p[k++] = dur;
+            p[k++] = amp;
+            at += dur;
+        }
+        return new Cue(3, 0, NONE, java.util.Arrays.copyOf(p, k));
+    }
+
+    /** 血遁散去的雷爆：一记炸雷 + 长长的余震渐渐散掉 */
+    private static Cue bloodEnd() {
+        return new Cue(4, 0, HEAVY,
+                90, 255, 40, 0, 80, 220, 60, 0, 70, 170, 70, 0, 60, 130, 80, 0, 50, 90, 90, 0, 40, 60);
+    }
+
+    private VibrationEffect build(Cue c) {
+        try {
+            if (c.usePredefined && c.ms.length == 1) return VibrationEffect.createPredefined(c.predefined);
+            if (ampControl) {
+                // 带振幅的波形；最后一段不循环
+                return VibrationEffect.createWaveform(c.ms, c.amp, -1);
+            }
+            // 不能调振幅：折成“关 / 开”节拍（弱的脉冲丢掉），相邻同状态的段并起来
+            long[] out = new long[c.ms.length + 1];
+            int n = 0;
+            boolean on = false;
+            out[0] = 0;
+            for (int i = 0; i < c.ms.length; i++) {
+                boolean segOn = c.amp[i] >= 60;
+                if (segOn == on) {
+                    out[n] += c.ms[i];
+                } else {
+                    n++;
+                    out[n] = c.ms[i];
+                    on = segOn;
+                }
+            }
+            return VibrationEffect.createWaveform(java.util.Arrays.copyOf(out, n + 1), -1);
+        } catch (RuntimeException e) {
+            Log.w(TAG, "生成震动失败", e);
+            return null;
+        }
+    }
+
+    // ---------- 播放 ----------
+    /** 一帧开始：清掉上一帧挑出来的 */
+    void begin() {
+        pending = null;
+    }
+
+    /** 这一帧发生了一个音效事件：把它对应的震动列为候选，同一帧只留优先级最高的（同级取最新的） */
+    void add(int snd, int octoTier) {
+        if (!enabled || !has || snd < 0 || snd >= cues.length) return;
+        Cue c = snd == Snd.OCTOPUS ? (octoTier <= 0 ? cueOcto0 : octoTier == 1 ? cueOcto1 : cueOcto2) : cues[snd];
+        if (c == null) return;
+        if (pending == null || c.prio >= pending.prio) pending = c;
+    }
+
+    /** 一帧结束：播挑出来的那一个 */
+    void end() {
+        Cue c = pending;
+        pending = null;
+        if (c != null) play(c);
+    }
+
+    /** 按钮点击：一下很轻的“嗒” */
+    void click() {
+        if (!enabled || !has) return;
+        play(cueClick);
+    }
+
+    /** 在设置里打开震动时给一个确认的感觉（不管开关当前状态） */
+    void confirm() {
+        if (!has) return;
+        play(cueConfirm);
+    }
+
+    private void play(Cue c) {
+        if (c.effect == null) return;
+        long now = SystemClock.uptimeMillis();
+        if (now - c.last < c.gap) return;
+        // 正在播更大的一段：小的不打断
+        if (now < busyUntil && c.prio < busyPrio) return;
+        try {
+            vib.vibrate(c.effect);
+        } catch (RuntimeException e) {
+            // 少数系统在后台 / 省电时会拒绝，忽略
+            return;
+        }
+        c.last = now;
+        lastPlayed = c;
+        busyUntil = now + c.total;
+        busyPrio = c.prio;
+    }
+
+    /** 暂停 / 切后台 / 退出：立刻停掉正在播的 */
+    void cancel() {
+        if (!has) return;
+        pending = null;
+        busyUntil = 0;
+        try {
+            vib.cancel();
+        } catch (RuntimeException ignored) {
+        }
+    }
+}

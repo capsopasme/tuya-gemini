@@ -8,7 +8,7 @@ public final class Entities {
     public static final int P_NORMAL = 0, P_MOVING = 1, P_BROWN = 2, P_WHITE = 3;
     // 道具类型
     public static final int I_SPRING = 0, I_TRAMP = 1, I_PROP = 2, I_JET = 3, I_WINGS = 4, I_DARK = 5,
-            I_LIFE = 6, I_LUCK = 7, I_DRAGON = 8, I_CLOAK = 9;
+            I_LIFE = 6, I_LUCK = 7, I_DRAGON = 8, I_CLOAK = 9, I_BLOOD = 10, I_CHEST = 11, I_DOOM = 12;
     // 怪物
     public static final int M_BLOB = 0, M_FLYER = 1, M_UFO = 2, M_OCTO = 3;
 
@@ -23,6 +23,9 @@ public final class Entities {
             {26, 28}, // 幸运果实
             {30, 40}, // 变身药剂
             {34, 36}, // 暗夜斗篷
+            {36, 36}, // 暗红血铠
+            {32, 28}, // 随机宝箱
+            {26, 28}, // 倒霉蘑菇
     };
 
     /** 悬浮在平台上方、碰到就拿走的道具 */
@@ -59,6 +62,8 @@ public final class Entities {
         public int type;
         public double x, y, w = C.PLAT_W, h = C.PLAT_H, vx, fade, dip, dipV, px;
         public boolean dead;
+        /** 血遁的化灰冲击波还有多少秒到这里（< 0 = 没被波及）；到点整块脱落成墨粉 */
+        public double melt = -1;
         public Item item;
     }
 
@@ -66,11 +71,20 @@ public final class Entities {
         public int kind;
         public double x, y, x0, y0, t, flash, vx, vy, rot, w, h, amp, sp, px, py;
         public int hp;
+        /** 章鱼怪的档位（颜色）：0 青绿 / 1 紫 / 2 珊瑚红，其它怪物为 0 */
+        public int tier;
         public boolean dead;
+        public boolean gone; // 已化作墨粉：不再绘制，下一步就回收
+        /** 血遁化灰冲击波还有多少秒到这里（< 0 = 没被波及）；zap = 到点先被一道雷劈中 */
+        public double melt = -1;
+        public boolean zap;
     }
 
     public static final class Hole {
         public double x, y, r, t;
+        /** 血遁化灰冲击波还有多少秒到这里（< 0 = 没被波及）；zap = 到点先被一道雷劈中 */
+        public double melt = -1;
+        public boolean zap;
 
         public Hole(double x, double y, double r) {
             this.x = x;
@@ -83,6 +97,8 @@ public final class Entities {
             this.y = y;
             this.r = r;
             this.t = 0;
+            this.melt = -1;
+            this.zap = false;
         }
     }
 
@@ -93,6 +109,8 @@ public final class Entities {
 
     public static final class Debris {
         public double x, y, w, h, vx, vy, rot, vr;
+        public int type; // 碎片原来是哪种平台（决定颜色）
+        public double hot; // 被雷电劈碎的碎片：裂口烧得通红，随时间冷却（1 -> 0）
     }
 
     public static final class Spark {

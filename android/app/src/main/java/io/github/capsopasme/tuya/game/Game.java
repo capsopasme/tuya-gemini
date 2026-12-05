@@ -43,7 +43,7 @@ public final class Game {
     private final ArrayList<Fx> fxPool = new ArrayList<>(400);
     public double shake, flash;
     public int flashCol = 0xffffff;
-    double ghostT, ghostCd, trailT, whirT;
+    double ghostT, ghostCd, trailT, whirT, octoU;
     public double startY, topY;
     double lastHazardY, lastX;
     public final Hero dd = new Hero();
@@ -54,7 +54,25 @@ public final class Game {
     // 幸运果实：生效的 C.LUCK_T 秒内，新生成的关卡行里基础道具变少、传说道具变多。luckLeftT = 剩余秒数
     public boolean luck;
     public double luckLeftT, luckT = 99;
-    double breathCd, roarCd;
+    // 倒霉蘑菇：生效的 C.DOOM_T 秒内，落脚的平台踩一下就碎。doomLeftT = 剩余秒数，doomT = HUD 动画计时
+    public boolean doom;
+    public double doomLeftT, doomT = 99;
+    double breathCd, roarCd, zapCd, stopCd, novaT, smashCd, outT;
+    /** 血遁转场：当前的时间流速（1 = 正常，< 1 = 慢动作）；slowAfter = 散去后还剩多少真实秒的慢动作；bloodOut = 散去转场已开始 */
+    public double timeScale = 1, slowAfter;
+    public boolean bloodOut;
+    /** 上一个物理步实际用的 dt（已乘时间流速）：画面上跟着游戏时间走的东西（彗星插值、镜头速度）用它 */
+    public double lastDt = 1.0 / 120;
+    /** 屏幕上还活着的墨粉特效个数（限流用） */
+    int dustN;
+    /** 顿帧：剩余秒数（期间物理冻结，画面照常画、照常抖） */
+    public double hitStop;
+    /** 血遁连击：这一次血遁劈碎了多少东西；comboT = 上一次加连击后的秒数（HUD 动画用） */
+    public int combo;
+    public double comboT = 99;
+    /** 随机宝箱：上一次开箱后的秒数（HUD / 画面动画用）；chestGood = 开出的是不是史诗道具 */
+    public double chestT = 99;
+    public boolean chestGood;
 
     // 射击队列（点击屏幕时加入，下一步物理里处理）
     private final double[] shotX = new double[16], shotY = new double[16];
@@ -124,9 +142,21 @@ public final class Game {
         reviveT = lifeT = luckT = 99;
         luck = false;
         luckLeftT = 0;
+        doom = false;
+        doomLeftT = 0;
+        doomT = 99;
         cometN = 0;
         cometNew = -1;
-        breathCd = roarCd = 0;
+        cometKind = 0;
+        breathCd = roarCd = zapCd = 0;
+        chestT = 99;
+        hitStop = stopCd = novaT = smashCd = outT = 0;
+        timeScale = 1;
+        slowAfter = 0;
+        bloodOut = false;
+        dustN = 0;
+        combo = 0;
+        comboT = 99;
         double baseY = H - 56;
         startY = baseY;
         topY = baseY;
@@ -205,6 +235,7 @@ public final class Game {
         p.h = C.PLAT_H;
         p.vx = p.fade = p.dip = p.dipV = 0;
         p.dead = false;
+        p.melt = -1;
         p.item = null;
         p.type = type;
         p.px = x;
@@ -225,7 +256,10 @@ public final class Game {
         m.y = m.y0 = m.py = y;
         m.t = rand(0, 6);
         m.flash = m.vx = m.vy = m.rot = m.amp = m.sp = 0;
-        m.dead = false;
+        m.dead = m.gone = false;
+        m.melt = -1;
+        m.zap = false;
+        m.tier = 0;
         if (kind == M_BLOB) {
             m.w = 52;
             m.h = 44;
@@ -242,6 +276,7 @@ public final class Game {
             m.h = 46;
             m.hp = 2; // 防御力比 UFO（3）弱，踩到头顶则继承章鱼之力
             m.vx = (rng.next() < 0.5 ? -1 : 1) * rand(35, 65);
+            m.tier = rollOctoTier();
         } else {
             m.w = 74;
             m.h = 34;
@@ -249,6 +284,16 @@ public final class Game {
             m.vx = (rng.next() < 0.5 ? -1 : 1) * rand(30, 60);
         }
         return m;
+    }
+
+    /** 章鱼怪的档位：按 C.OCTO_TIER_P 的概率随机（0 青绿 / 1 紫 / 2 珊瑚红） */
+    int rollOctoTier() {
+        double r = rng.next(), acc = 0;
+        for (int i = 0; i < C.OCTO_TIERS - 1; i++) {
+            acc += C.OCTO_TIER_P[i];
+            if (r < acc) return i;
+        }
+        return C.OCTO_TIERS - 1;
     }
 
     public void genUntil(double limitY) {
@@ -321,15 +366,18 @@ public final class Game {
         // 道具
         if (type == P_NORMAL || type == P_MOVING) {
             double r2 = rng.next();
-            double pdr, pc, pd, pw, pl, pk, pj, pp, pt, ps;
+            double pdr, pbl, pc, pd, pw, pch, pl, pk, pdm, pj, pp, pt, ps;
             boolean lucky = luckAt(y);
             // 幸运果实：时长只有 12.5 秒，所以生效期间把传说道具门槛大幅拉低（四分之一）、爆率大幅抬高并缓和后期衰减，基础道具压到极低
             double th = lucky ? 0.25 : 1;
             if (chill) {
                 pdr = itemP(sc, C.CHILL_DRAGON[0] * th, C.CHILL_DRAGON[1], C.LATE_HALF, lucky);
+                pbl = itemP(sc, C.CHILL_BLOOD[0] * th, C.CHILL_BLOOD[1], C.LATE_HALF, lucky);
                 pc = itemP(sc, C.CHILL_CLOAK[0] * th, C.CHILL_CLOAK[1], C.LATE_HALF, lucky);
+                pch = itemP(sc, C.CHILL_CHEST[0] * th, C.CHILL_CHEST[1], C.LATE_HALF, lucky);
                 pl = itemP(sc, C.CHILL_LIFE[0] * th, C.CHILL_LIFE[1], C.LATE_HALF_LIFE, lucky);
                 pk = itemP(sc, C.CHILL_LUCK[0], C.CHILL_LUCK[1], C.LATE_HALF_LUCK, false);
+                pdm = sc > C.CHILL_DOOM[0] ? C.CHILL_DOOM[1] : 0;
                 pd = itemP(sc, C.CHILL_DARK[0] * th, C.CHILL_DARK[1], C.LATE_HALF, lucky);
                 pw = itemP(sc, C.CHILL_WINGS[0] * th, C.CHILL_WINGS[1], C.LATE_HALF, lucky);
                 pj = itemP(sc, C.CHILL_JET[0] * th, C.CHILL_JET[1], C.LATE_HALF_JET, lucky);
@@ -338,9 +386,12 @@ public final class Game {
                 ps = sc > C.CHILL_SPRING[0] ? C.CHILL_SPRING[1] : 0;
             } else {
                 pdr = itemP(sc, 7000 * th, 0.0016, C.LATE_HALF, lucky); // 变身药剂：7000 分以后才会出现，最稀有
+                pbl = itemP(sc, 7000 * th, 0.0016, C.LATE_HALF, lucky); // 暗红血铠：和变身药剂并列，一样稀有
                 pc = itemP(sc, 6000 * th, 0.0019, C.LATE_HALF, lucky); // 暗夜斗篷：6000 分以后
+                pch = itemP(sc, 2000 * th, 0.0032, C.LATE_HALF, lucky); // 随机宝箱：2000 分以后
                 pl = itemP(sc, 2500 * th, 0.0005, C.LATE_HALF_LIFE, lucky); // 生命果实：很稀有
                 pk = itemP(sc, 600, 0.0028, C.LATE_HALF_LUCK, false); // 幸运果实
+                pdm = sc > 1500 ? 0.0035 : 0; // 倒霉蘑菇：1500 分以后
                 pd = itemP(sc, 5000 * th, 0.0025, C.LATE_HALF, lucky); // 紫黑飞翼：5000 分以后才会出现
                 pw = itemP(sc, 3500 * th, 0.0035, C.LATE_HALF, lucky); // 飞翼：3500 分以后才会出现
                 pj = itemP(sc, 2500 * th, 0.006, C.LATE_HALF_JET, lucky);
@@ -350,11 +401,14 @@ public final class Game {
             }
             if (lucky) {
                 pdr *= 16;
+                pbl *= 16;
                 pc *= 14;
+                pch *= 5;
                 pd *= 14;
                 pw *= 13;
                 pl *= 4;
                 pk = 0;
+                pdm *= 0.15; // 走运的时候很少碰到倒霉蘑菇
                 pj *= 2.5;
                 pp *= 0.15;
                 pt *= 0.15;
@@ -363,11 +417,14 @@ public final class Game {
             int it = -1;
             double acc = 0;
             if (r2 < (acc += pdr)) it = I_DRAGON;
+            else if (r2 < (acc += pbl)) it = I_BLOOD;
             else if (r2 < (acc += pc)) it = I_CLOAK;
             else if (r2 < (acc += pd)) it = I_DARK;
             else if (r2 < (acc += pw)) it = I_WINGS;
+            else if (r2 < (acc += pch)) it = I_CHEST;
             else if (r2 < (acc += pl)) it = I_LIFE;
             else if (r2 < (acc += pk)) it = I_LUCK;
+            else if (r2 < (acc += pdm)) it = I_DOOM;
             else if (r2 < (acc += pj)) it = I_JET;
             else if (r2 < (acc += pp)) it = I_PROP;
             else if (r2 < (acc += pt)) it = I_TRAMP;
@@ -435,10 +492,47 @@ public final class Game {
     public void update(double dt, double axis) {
         if (phase == OVER) return;
         snapshot();
+        if (hitStop > 0) {
+            hitStop -= dt;
+            comboT += dt;
+            shake = shake > 0.05 ? shake * Math.exp(-6 * dt) : 0;
+            return;
+        }
+        dt *= flowRate(dt);
+        lastDt = dt;
         t += dt;
         if (phase == PLAY) stepPlay(dt, axis);
         else stepFalling(dt);
         stepWorld(dt);
+    }
+
+    private static double smooth(double u) {
+        u = clamp(u, 0, 1);
+        return u * u * (3 - 2 * u);
+    }
+
+    /**
+     * 时间流速。血遁的进场和散场是“子弹时间”：披甲后的聚气阶段按 BLOOD_SLOW 倍速走，墨爆之后 BLOOD_RELEASE 秒里渐渐恢复；
+     * 飞行最后 BLOOD_OUT_T 秒速度和时间一起降下来，雷爆之后慢动作再持续 BLOOD_OUT_AFTER 真实秒（realDt 是这一步的真实时长）。
+     */
+    private double flowRate(double realDt) {
+        double s = 1;
+        Hero d = dd;
+        if (phase == PLAY) {
+            if (d.state == BLOOD) {
+                double st = d.stateT, left = C.BLOOD_T - st;
+                if (st < C.BLOOD_BURST) s = C.BLOOD_SLOW;
+                else if (st < C.BLOOD_BURST + C.BLOOD_RELEASE) s = lerp(C.BLOOD_SLOW, 1, smooth((st - C.BLOOD_BURST) / C.BLOOD_RELEASE));
+                if (left < C.BLOOD_OUT_T) s = Math.min(s, lerp(1, C.BLOOD_OUT_SLOW, smooth(1 - left / C.BLOOD_OUT_T)));
+            }
+            if (slowAfter > 0) {
+                slowAfter = Math.max(0, slowAfter - realDt);
+                double u = slowAfter / C.BLOOD_OUT_AFTER;
+                s = Math.min(s, lerp(1, C.BLOOD_OUT_SLOW, u * u));
+            }
+        } else slowAfter = 0;
+        timeScale = s;
+        return s;
     }
 
     private static double ease(double rate, double dt) {
@@ -449,6 +543,7 @@ public final class Game {
         Hero d = dd;
         d.t += dt;
         d.stateT += dt;
+        if (d.appear > 0) d.appear = Math.max(0, d.appear - dt);
         d.bounceT += dt;
         d.shootT += dt;
         d.shootCd -= dt;
@@ -466,7 +561,18 @@ public final class Game {
         if (d.shield > 0) d.shield = Math.max(0, d.shield - dt);
         reviveT += dt;
         lifeT += dt;
+        chestT += dt;
+        comboT += dt;
         luckT += dt;
+        doomT += dt;
+        if (doom) {
+            doomLeftT -= dt;
+            if (doomLeftT <= 0) {
+                doom = false;
+                doomLeftT = 0;
+                doomT = 0;
+            }
+        }
         if (luck) {
             luckLeftT -= dt;
             if (luckLeftT <= 0) {
@@ -478,15 +584,16 @@ public final class Game {
         int st = d.state;
         boolean fly = flying(st);
         double axis = clamp(axisIn, -1, 1);
+        if (st == BLOOD && d.stateT < C.BLOOD_BURST) axis = 0; // 披甲聚气时站定不动（方向键不管用），粉末和墨正好聚在身上
         d.axis = axis;
         posture(dt, st, fly);
 
         // 水平方向
         if (st == NORMAL || fly) {
             double vk = st == WINGS ? C.WING_VX : st == DARKWINGS ? C.DARK_VX : st == DRAGON ? C.DRAGON_VX
-                    : st == CLOAK ? C.CLOAK_VX : st == OCTOPUS ? C.OCTO_VX : 1;
+                    : st == CLOAK ? C.CLOAK_VX : st == BLOOD ? C.BLOOD_VX : st == OCTOPUS ? C.OCTO_TIER_VX[d.octoTier] : 1;
             double target = axis * C.MAX_VX * vk;
-            double a = C.ACCEL * vk * (st == CLOAK ? C.CLOAK_ACCEL : 1) * dt;
+            double a = C.ACCEL * vk * (st == CLOAK ? C.CLOAK_ACCEL : st == BLOOD ? C.BLOOD_ACCEL : 1) * dt;
             d.vx += clamp(target - d.vx, -a, a);
             if (Math.abs(d.vx) > 20) d.facing = d.vx > 0 ? 1 : -1;
             d.x += d.vx * dt;
@@ -515,27 +622,43 @@ public final class Game {
             boolean dragon = st == DRAGON;
             boolean cloak = st == CLOAK;
             boolean octo = st == OCTOPUS;
+            boolean blood = st == BLOOD;
             boolean wings = winged(st);
-            double T = prop ? C.PROP_T : dragon ? C.DRAGON_T : cloak ? C.CLOAK_T : dark ? C.DARK_T : wings ? C.WING_T
-                    : octo ? C.OCTO_T : C.JET_T;
-            double V = prop ? C.PROP_V : dragon ? C.DRAGON_V : cloak ? C.CLOAK_V : dark ? C.DARK_V : wings ? C.WING_V
-                    : octo ? C.OCTO_V : C.JET_V;
-            double ramp = wings || dragon || cloak ? 1 : octo ? 0.8 : 0.7; // 最后这段时间慢慢减速
+            double T = prop ? C.PROP_T : dragon ? C.DRAGON_T : blood ? C.BLOOD_T : cloak ? C.CLOAK_T : dark ? C.DARK_T : wings ? C.WING_T
+                    : octo ? C.OCTO_TIER_T[d.octoTier] : C.JET_T;
+            double V = prop ? C.PROP_V : dragon ? C.DRAGON_V : blood ? C.BLOOD_V : cloak ? C.CLOAK_V : dark ? C.DARK_V : wings ? C.WING_V
+                    : octo ? C.OCTO_TIER_V[d.octoTier] : C.JET_V;
+            double ramp = blood ? C.BLOOD_RAMP : wings || dragon || cloak ? 1 : octo ? 0.8 : 0.7; // 最后这段时间慢慢减速
             double left = T - d.stateT;
             double tv = -(left > ramp ? V : lerp(250, V, Math.max(0, left) / ramp));
             if (dragon && d.stateT < C.DRAGON_HOVER) tv = -160;
-            double acc = dragon ? 5600 : cloak ? 5200 : dark ? 4600 : wings ? 3600 : octo ? 3400 : 2600;
+            if (blood && d.stateT < C.BLOOD_HOVER) tv = -160;
+            double acc = dragon ? 5600 : blood ? 6000 : cloak ? 5200 : dark ? 4600 : wings ? 3600 : octo ? 3400 : 2600;
             d.vy += clamp(tv - d.vy, -acc * dt, acc * dt);
             d.y += d.vy * dt;
             whirT -= dt;
             if (whirT <= 0) {
-                whirT = dragon ? 0.26 : cloak ? 0.34 : dark ? 0.17 : wings ? 0.2 : octo ? 0.22 : 0.16;
-                sfx(prop ? Snd.PROP : dragon ? Snd.DRAGONFLAP : cloak ? Snd.WHOOSH : dark ? Snd.DARKFLAP : wings ? Snd.FLAP
+                whirT = dragon ? 0.26 : blood ? 0.3 : cloak ? 0.34 : dark ? 0.17 : wings ? 0.2 : octo ? 0.22 : 0.16;
+                sfx(prop ? Snd.PROP : dragon ? Snd.DRAGONFLAP : blood ? Snd.THUNDER : cloak ? Snd.WHOOSH : dark ? Snd.DARKFLAP : wings ? Snd.FLAP
                         : octo ? Snd.OCTOJET : Snd.JET);
             }
             if (wings || octo) ghostT = Math.max(ghostT, 0.05);
-            if (wings || dragon || cloak || octo) smash();
+            if (wings || dragon || cloak || octo || blood) smash();
             if (dragon) dragonBreath(dt, left);
+            if (blood) {
+                if (!bloodOut && left <= C.BLOOD_OUT_T) {
+                    bloodOut = true;
+                    outT = 0;
+                    bloodOutFx();
+                    sfx(Snd.BLOOD_OUT);
+                }
+                if (bloodOut && left > 0) bloodOutStep(dt, left);
+                if (novaT > 0) {
+                    // 墨爆的那一刻：屏幕里的怪物和脚下的平台一起化作墨粉
+                    novaT -= dt;
+                    if (novaT <= 0) bloodNova(d.x, d.y - CENTER, true, false);
+                } else bloodStorm(dt, left);
+            }
             if (left <= 0) {
                 d.state = NORMAL;
                 d.stateT = 0;
@@ -546,6 +669,15 @@ public final class Game {
                     bounce(C.JUMP_V * 1.3, 2);
                     dragonEndFx();
                     sfx(Snd.BOOM);
+                } else if (blood) {
+                    // 血遁散去：最后一记雷爆把屏幕里的怪物和黑洞全部劈碎，留下一段血色护盾
+                    d.shield = C.BLOOD_SHIELD_T;
+                    d.shieldKind = SHIELD_BLOOD;
+                    bounce(C.JUMP_V * 1.3, 2);
+                    bloodEndFx();
+                    slowAfter = C.BLOOD_OUT_AFTER;
+                    d.appear = 0.5;
+                    sfx(Snd.BLOOD_END);
                 } else if (cloak) {
                     // 遁光散去：一圈墨晕 + 月白色的冲击波，小海星重新现身，带一段月光护盾
                     d.shield = C.CLOAK_SHIELD_T;
@@ -563,7 +695,7 @@ public final class Game {
                     sfx(dark ? Snd.DARKFLAP : Snd.FLAP);
                 } else if (octo) {
                     // 章鱼之力散去：触手最后奋力一蹬，留下一段海蓝护盾
-                    d.shield = C.OCTO_SHIELD_T;
+                    d.shield = C.OCTO_TIER_SHIELD[d.octoTier];
                     d.shieldKind = SHIELD_OCTO;
                     bounce(C.JUMP_V * 1.05, 1.4);
                     octoEndFx();
@@ -571,7 +703,7 @@ public final class Game {
                 }
                 // 道具用完：接下来的下落是慢慢飘下来的
                 d.glide = C.GLIDE_T;
-                d.glideCol = cloak ? GL_MOON : octo ? GL_OCTO : dark ? GL_DARK : wings ? GL_GOLD : prop ? GL_SKY : GL_FIRE;
+                d.glideCol = blood ? GL_BLOOD : cloak ? GL_MOON : octo ? GL_OCTO : dark ? GL_DARK : wings ? GL_GOLD : prop ? GL_SKY : GL_FIRE;
             }
         } else if (st == DEAD) {
             d.vy = Math.min(d.vy + C.GRAVITY * dt, 1300);
@@ -608,7 +740,7 @@ public final class Game {
         // 相机只往上走，而且是缓动跟随，冲得太快时才硬拉住（飞龙时跟得更紧、把它放得更低，前方看得远）
         boolean alive = d.state == NORMAL || flying(d.state);
         if (alive) {
-            boolean dr = d.state == DRAGON;
+            boolean dr = d.state == DRAGON || d.state == BLOOD;
             double target = d.y - H * (dr ? C.DRAGON_CAM_FRAC : C.CAM_FRAC);
             if (target < camY) camY += (target - camY) * (1 - Math.exp(-(dr ? C.DRAGON_CAM_K : C.CAM_K) * dt));
             double topLimit = d.y - H * C.CAM_TOP;
@@ -853,12 +985,12 @@ public final class Game {
     }
 
     void addGhost() {
-        if (dd.state == DRAGON || dd.state == CLOAK) return;
+        if (dd.state == DRAGON || comet(dd.state)) return;
         Fx f = newFx(Fx.GHOST);
         f.d.copyFrom(dd);
         f.x = dd.x;
         f.y = dd.y;
-        f.col = dd.state == DARKWINGS ? 0xa46bff : dd.state == WINGS ? 0xffe07a : dd.state == OCTOPUS ? 0x5ef2e6 : 0xb6f783;
+        f.col = dd.state == DARKWINGS ? 0xa46bff : dd.state == WINGS ? 0xffe07a : dd.state == OCTOPUS ? OCTO_GLOW[dd.octoTier] : 0xb6f783;
         f.life = dd.state == DARKWINGS ? 0.26 : 0.3;
         addFx(f);
     }
@@ -909,13 +1041,13 @@ public final class Game {
             // 章鱼之力撞上去：海墨和水泡一起炸开
             for (int i = 0; i < 6; i++) {
                 double a = rnd() * TAU, sp = 70 + rnd() * 150;
-                ink(x, y, Math.cos(a) * sp, Math.sin(a) * sp, 9 + rnd() * 9, OCTO_INK_COLS[i % 3], 0.45 + rnd() * 0.25, 0.5 + rnd() * 0.3, 0);
+                ink(x, y, Math.cos(a) * sp, Math.sin(a) * sp, 9 + rnd() * 9, octoInk()[i % 3], 0.45 + rnd() * 0.25, 0.5 + rnd() * 0.3, 0);
             }
-            shockwave(x, y, 400, 4.5, 0x46e6d8, 1, 0.34, 0);
-            shockwave(x, y, 290, 2.5, 0xff6b7a, 1, 0.3, 0.04);
-            glow(x, y, 48, 0x5ef2e6, 0.2, 0);
-            burst(x, y, 12, 0, 0, TAU, 120, 360, 450, 1.4, 2.8, 5.8, 0.4, 0.7, 10, SH_DS, OCTO_COLS);
-            popText(x, y - 26, "墨!", 24, 0x22b8b0, 0, 0.75);
+            shockwave(x, y, 400, 4.5, OCTO_WAVE_A[dd.octoTier], 1, 0.34, 0);
+            shockwave(x, y, 290, 2.5, OCTO_WAVE_B[dd.octoTier], 1, 0.3, 0.04);
+            glow(x, y, 48, OCTO_GLOW[dd.octoTier], 0.2, 0);
+            burst(x, y, 12, 0, 0, TAU, 120, 360, 450, 1.4, 2.8, 5.8, 0.4, 0.7, 10, SH_DS, octoCols());
+            popText(x, y - 26, "墨!", 24, OCTO_TEXT[dd.octoTier], 0, 0.75);
             shake = Math.max(shake, 4.5);
             return;
         }
@@ -957,6 +1089,10 @@ public final class Game {
     void itemFx(int type, double x, double y) {
         if (type == I_DRAGON) {
             dragonStartFx(x, y);
+            return;
+        }
+        if (type == I_BLOOD) {
+            bloodStartFx(x, y);
             return;
         }
         if (type == I_LIFE) {
@@ -1123,6 +1259,7 @@ public final class Game {
             {0xff8fb0, 0xffffff, 0xb6f783}, // life
             {0xbfe4ff, 0xffffff, 0x8fa8ff}, // moon
             {0x5ef2e6, 0xffffff, 0xff7b8a}, // octo
+            {0xff3a50, 0xffffff, 0xff9aa8}, // blood
     };
     private static final int[] FXC1 = {0xff5c8a, 0xff9ab8, 0xffffff, 0x8fe35a};
     private static final int[] FXC2 = {0x6fdc4a, 0xb6f783, 0xffe27a, 0xffffff, 0x7be0ff, 0xff8fd0};
@@ -1142,8 +1279,26 @@ public final class Game {
     private static final int[] SH_LEAF = {Fx.S_LEAF};
     private static final int[] INK_COLS = {0x1b1f3a, 0x11142a, 0x2b3266};
     private static final int[] MOON_COLS = {0xffffff, 0xd8ecff, 0x9fc4ff, 0xc9b8ff};
-    private static final int[] OCTO_INK_COLS = {0x16294a, 0x1e4568, 0x4a1942};
-    private static final int[] OCTO_COLS = {0x5ef2e6, 0xff6b7a, 0xa8fff6, 0xffffff, 0xff9eb0};
+    // 章鱼之力三档的特效配色：0 青绿 / 1 紫 / 2 珊瑚红（原来的海蓝 + 珊瑚红）
+    private static final int[][] OCTO_INK_T = {{0x0c3a2c, 0x155a44, 0x2a4a1c}, {0x2a1450, 0x40206e, 0x5a2a7a}, {0x16294a, 0x1e4568, 0x4a1942}};
+    private static final int[][] OCTO_COLS_T = {
+            {0x7dffb8, 0x2fd4a0, 0xc8ffe2, 0xffffff, 0xf2ff8a},
+            {0xc59bff, 0x8a5cf0, 0xe6d4ff, 0xffffff, 0xff9ee8},
+            {0x5ef2e6, 0xff6b7a, 0xa8fff6, 0xffffff, 0xff9eb0}};
+    private static final int[] OCTO_WAVE_A = {0x35d6a0, 0x9a6cf5, 0x46e6d8};
+    private static final int[] OCTO_WAVE_B = {0xd6ff6a, 0xff9ee8, 0xff6b7a};
+    private static final int[] OCTO_GLOW = {0x7dffb8, 0xc59bff, 0x5ef2e6};
+    private static final int[] OCTO_FLASH = {0xd0ffe8, 0xe6d4ff, 0xc8fff6};
+    private static final int[] OCTO_TEXT = {0x1fa87a, 0x7a4cd0, 0x22b8b0};
+    private static final String[] OCTO_NAME = {"青章鱼之力", "紫章鱼之力!", "赤章鱼之力!!"};
+
+    private int[] octoInk() {
+        return OCTO_INK_T[dd.octoTier];
+    }
+
+    private int[] octoCols() {
+        return OCTO_COLS_T[dd.octoTier];
+    }
 
     /** 一团墨晕：在纸上慢慢化开、变淡 */
     void ink(double x, double y, double vx, double vy, double r, int col, double alpha, double life, double delay) {
@@ -1165,19 +1320,21 @@ public final class Game {
     void octoStartFx(double x, double y) {
         for (int i = 0; i < 10; i++) {
             double a = (double) i / 10 * TAU + rnd() * 0.3, sp = 95 + rnd() * 170;
-            ink(x, y, Math.cos(a) * sp, Math.sin(a) * sp * 0.85, 10 + rnd() * 9, OCTO_INK_COLS[i % 3], 0.42 + rnd() * 0.25, 0.7 + rnd() * 0.45, 0);
+            ink(x, y, Math.cos(a) * sp, Math.sin(a) * sp * 0.85, 10 + rnd() * 9, octoInk()[i % 3], 0.42 + rnd() * 0.25, 0.7 + rnd() * 0.45, 0);
         }
-        shockwave(x, y, 620, 7, 0x46e6d8, 1, 0.48, 0);
-        shockwave(x, y, 480, 4, 0xff6b7a, 1, 0.44, 0.04);
-        shockwave(x, y + CENTER * 0.6, 760, 6, 0x8ef7ff, 0.32, 0.45, 0);
-        glow(x, y, 120, 0x5ef2e6, 0.36, 0);
-        spiral(x, y, 4, 110, 3.2, rnd() * TAU, 6, 0x46e6d8, 0.56, 0);
-        rays(x, y, 16, 0, (TAU * 15) / 16, 130, 3.8, 0xff7b8a, 0.42, 0);
-        burst(x, y, 20, 0, 0, TAU, 140, 440, 260, 1.5, 3, 6.5, 0.55, 1.0, 12, SH_DS, OCTO_COLS);
-        popText(x, y - 52, "章鱼之力!!", 32, 0x22b8b0, 0, 0.9);
+        int tr = dd.octoTier;
+        double pw = 0.55 + 0.45 * tr / (C.OCTO_TIERS - 1); // 越弱的一档，爆发越小
+        shockwave(x, y, 620 * pw, 7, OCTO_WAVE_A[tr], 1, 0.48, 0);
+        shockwave(x, y, 480 * pw, 4, OCTO_WAVE_B[tr], 1, 0.44, 0.04);
+        shockwave(x, y + CENTER * 0.6, 760 * pw, 6, OCTO_GLOW[tr], 0.32, 0.45, 0);
+        glow(x, y, 120 * pw, OCTO_GLOW[tr], 0.36, 0);
+        spiral(x, y, 4, 110 * pw, 3.2, rnd() * TAU, 6, OCTO_WAVE_A[tr], 0.56, 0);
+        rays(x, y, 16, 0, (TAU * 15) / 16, 130 * pw, 3.8, OCTO_WAVE_B[tr], 0.42, 0);
+        burst(x, y, 20, 0, 0, TAU, 140, 440, 260, 1.5, 3, 6.5, 0.55, 1.0, 12, SH_DS, octoCols());
+        popText(x, y - 52, OCTO_NAME[tr], 32, OCTO_TEXT[tr], 0, 0.9);
         shake = Math.max(shake, 7);
         flash = Math.max(flash, 0.3);
-        flashCol = 0xc8fff6;
+        flashCol = OCTO_FLASH[tr];
         ghostT = 0.45;
     }
 
@@ -1186,11 +1343,11 @@ public final class Game {
         double x = dd.x, y = dd.y - CENTER;
         for (int i = 0; i < 8; i++) {
             double a = (double) i / 8 * TAU + rnd() * 0.3, sp = 80 + rnd() * 140;
-            ink(x, y, Math.cos(a) * sp, Math.sin(a) * sp, 8 + rnd() * 8, OCTO_INK_COLS[i % 3], 0.35 + rnd() * 0.2, 0.6 + rnd() * 0.35, 0);
+            ink(x, y, Math.cos(a) * sp, Math.sin(a) * sp, 8 + rnd() * 8, octoInk()[i % 3], 0.35 + rnd() * 0.2, 0.6 + rnd() * 0.35, 0);
         }
-        shockwave(x, y, 320, 4.5, 0x46e6d8, 1, 0.38, 0);
-        shockwave(x, y, 240, 2.4, 0xff7b8a, 1, 0.32, 0.04);
-        burst(x, y, 14, 0, 0, TAU, 90, 280, 240, 1.6, 2.5, 5.5, 0.45, 0.85, 10, SH_DS, OCTO_COLS);
+        shockwave(x, y, 320, 4.5, OCTO_WAVE_A[dd.octoTier], 1, 0.38, 0);
+        shockwave(x, y, 240, 2.4, OCTO_WAVE_B[dd.octoTier], 1, 0.32, 0.04);
+        burst(x, y, 14, 0, 0, TAU, 90, 280, 240, 1.6, 2.5, 5.5, 0.45, 0.85, 10, SH_DS, octoCols());
         shake = Math.max(shake, 3.5);
     }
 
@@ -1215,12 +1372,14 @@ public final class Game {
     public final double[] cometXu = new double[COMET_N], cometY = new double[COMET_N], cometVx = new double[COMET_N],
             cometVy = new double[COMET_N], cometT = new double[COMET_N];
     public int cometNew = -1, cometN;
+    /** 尾迹是哪一种：0 = 暗夜斗篷（水墨），1 = 暗红血铠（血色雷光） */
+    public int cometKind;
     /** 最新一个记录点对应的真实（折返后的）x，斗篷结束后尾迹靠它定位 */
     public double cometRawX;
 
     void recordComet() {
         Hero d = dd;
-        if (d.state != CLOAK) return;
+        if (!comet(d.state)) return;
         double xu;
         if (cometN == 0) {
             xu = d.x;
@@ -1279,6 +1438,21 @@ public final class Game {
         if (!flying(d.state)) return;
         trailT -= dt;
         if (trailT > 0) return;
+        if (d.state == BLOOD) {
+            // 血遁身后：暗红墨晕化开，暗红粉末一路甩出去；头边上偶尔噼啪一下小电弧
+            trailT = 0.026;
+            double cy = d.y - CENTER;
+            if (rnd() < 0.6)
+                ink(d.x + (rnd() - 0.5) * 16, cy + 20 + rnd() * 34, -d.vx * 0.25 + (rnd() - 0.5) * 80, 50 + rnd() * 90,
+                        6 + rnd() * 9, BLOOD_INK[(int) (rnd() * 3)], 0.3 + rnd() * 0.25, 0.6 + rnd() * 0.4, 0);
+            part(rnd() < 0.3 ? Fx.S_STAR : Fx.S_DOT, d.x + (rnd() - 0.5) * 22, cy + 10 + rnd() * 30, (rnd() - 0.5) * 120 - d.vx * 0.2,
+                    80 + rnd() * 160, 0, 1.4, 1.5 + rnd() * 2, (rnd() - 0.5) * 8, BLOOD_COLS[(int) (rnd() * BLOOD_COLS.length)], 0.4 + rnd() * 0.35);
+            if (rnd() < 0.18) {
+                double a = rnd() * TAU, r = 26 + rnd() * 34;
+                bolt(d.x, cy, d.x + Math.cos(a) * r, cy + Math.sin(a) * r * 0.8 + 10, 1.1, 0.07 + rnd() * 0.05, 0);
+            }
+            return;
+        }
         if (d.state == CLOAK) {
             // 彗星身后：墨点化开成一团团墨晕，偶尔飘出几粒月白色的星屑
             trailT = 0.03;
@@ -1292,15 +1466,24 @@ public final class Game {
             return;
         }
         if (d.state == OCTOPUS) {
+            // 每划一下水（触手猛地收拢的瞬间，和画面里的节奏同步）：脚下扩开一圈扁扁的水环，往下喷一把水泡
+            double u = (d.t * 13 / TAU) % 1;
+            if (octoU < 0.28 && u >= 0.28 && d.stateT > 0.2) {
+                double by0 = d.y + 10;
+                shockwave(d.x, by0, 300, 3.2, OCTO_GLOW[d.octoTier], 0.32, 0.36, 0);
+                shockwave(d.x, by0 + 6, 220, 1.6, 0xffffff, 0.32, 0.3, 0.03);
+                burst(d.x, by0, 6, 0, PI * 0.25, PI * 0.75, 160, 340, 0, 2.2, 2, 3.6, 0.3, 0.5, 18, SH_DS, octoCols());
+            }
+            octoU = u;
             // 章鱼之力喷流：水泡、海蓝光点与淡淡海墨从触手下喷出
             trailT = 0.026;
             double by = d.y + 4;
             if (rnd() < 0.4)
                 ink(d.x + (rnd() - 0.5) * 18, by + rnd() * 14, (rnd() - 0.5) * 65 - d.vx * 0.2, 120 + rnd() * 140,
-                        5 + rnd() * 6, OCTO_INK_COLS[(int) (rnd() * 3)], 0.28 + rnd() * 0.18, 0.55 + rnd() * 0.35, 0);
+                        5 + rnd() * 6, octoInk()[(int) (rnd() * 3)], 0.28 + rnd() * 0.18, 0.55 + rnd() * 0.35, 0);
             part(rnd() < 0.25 ? Fx.S_STAR : Fx.S_DOT, d.x + (rnd() - 0.5) * 24, by + rnd() * 10, (rnd() - 0.5) * 75,
                     150 + rnd() * 170, 0, 1.5, 2.0 + rnd() * 2.4, (rnd() - 0.5) * 10,
-                    OCTO_COLS[(int) (rnd() * OCTO_COLS.length)], 0.42 + rnd() * 0.3);
+                    octoCols()[(int) (rnd() * 5)], 0.42 + rnd() * 0.3);
             return;
         }
         if (d.state == DARKWINGS) {
@@ -1610,6 +1793,567 @@ public final class Game {
                 EMBER[(int) (rnd() * EMBER.length)], 0.4 + rnd() * 0.35);
     }
 
+    // ---------- 暗红血铠：披甲化作血魔光遁，沿途一切化作暗红墨粉 ----------
+    private static final int[] BLOOD_COLS = {0x8a1424, 0xb02034, 0x5a0a16, 0xe0405a, 0x3a0610};
+    private static final int[] BLOOD_INK = {0x4a0612, 0x6a0a18, 0x300510};
+    private static final int[] BLOOD_SHARD = {0x5a0a18, 0x8a1020, 0xb01c30, 0x24040a};
+    private static final int[] CHEST_COLS = {0xffd65c, 0xfff2a8, 0xffffff, 0xffb02e};
+    private static final int[] CURSE_COLS = {0x5a1a3a, 0x8a2a4a, 0x2d2d26, 0xb04060};
+
+    /** 一道闪电（纯视觉）：从 (x0, y0) 劈到 (x1, y1) */
+    void bolt(double x0, double y0, double x1, double y1, double w, double life, double delay) {
+        if (fx.size() > 340) return;
+        Fx f = newFx(Fx.BOLT);
+        f.x = x0;
+        f.y = y0;
+        f.a0 = x1;
+        f.a1 = y1;
+        f.w = w;
+        f.ph = rnd() * 997;
+        f.life = life;
+        f.delay = delay;
+        addFx(f);
+    }
+
+    private void zap() {
+        if (zapCd <= 0) {
+            zapCd = 0.06;
+            sfx(Snd.ZAP);
+        }
+    }
+
+    /**
+     * 暗红墨粉：一个特效对象，渲染时用哈希程序化地画 n 粒（w×h 的方块，或者 disc 圆盘）。
+     * 整件物体先“电白”一下变成暗红剪影，然后从离光遁头（冲击波来源 ox, oy）近的一侧开始一片一片崩落，
+     * 碎屑先是烧红的火星、再冷成暗红、被风顺着飞行方向往后吹成一道粉尘；越飘越碎、越淡。
+     * c1 / c2 = 原物体上 / 下半部分的颜色（ARGB，0 = 用默认暗红）。spd = 散开速度倍数；
+     * vy = 整团跟着飞行往上带的速度（让墨粉在身后拖成一片）；reverse = 反过来：粉末从四周聚拢成形。
+     * 同屏最多 DUST_MAX 团，超过就不再生成，渲染开销有上限。
+     */
+    static final int DUST_MAX = 34;
+
+    void dust(double x, double y, double w, double h, int n, boolean disc, double spd, double vy, double delay) {
+        dust(x, y, w, h, n, disc, spd, vy, delay, 0.85, x, y, 0, 0, false);
+    }
+
+    void dust(double x, double y, double w, double h, int n, boolean disc, double spd, double vy, double delay, double life,
+              double ox, double oy, int c1, int c2, boolean reverse) {
+        if (dustN >= DUST_MAX || fx.size() > 320) return;
+        dustN++;
+        Fx f = newFx(Fx.DUST);
+        f.x = x;
+        f.y = y;
+        f.w = w;
+        f.h = h;
+        f.n = n;
+        f.shape = disc ? 1 : 0;
+        f.size = spd;
+        f.vy = vy;
+        f.a0 = ox;
+        f.a1 = oy;
+        f.col = c1;
+        f.col2 = c2;
+        f.g = reverse ? 1 : 0;
+        f.ph = (int) (rnd() * 1000000);
+        f.R = Math.max(w, h) * 0.5 + 180 * spd + 60; // 粒子最远飘出的距离（视口裁剪用）
+        f.life = life;
+        f.delay = delay;
+        addFx(f);
+    }
+
+    /** 飞行中让墨粉带着的往上速度：比镜头慢一点，墨粉缓缓落在身后 */
+    private double dustVy() {
+        return dd.state == BLOOD ? dd.vy * 0.6 : 0;
+    }
+
+    private static final int[] PLAT_TOP = {0xffa9e25c, 0xff8fd8f7, 0xffc48d55, 0xffffffff}; // 和 Art.PAL 的平台上下两色保持一致
+    private static final int[] PLAT_BOT = {0xff5db02e, 0xff3c9ddb, 0xff8d5c2e, 0xffd9d9d2};
+
+    /** 化灰冲击波从光遁头 (hx, hy) 扩散到 (x, y) 要多少秒（上限 cap，免得远处的东西等太久） */
+    private double meltDelay(double x, double y, double hx, double hy, double speed, double cap) {
+        double dx = wrapDx(x, hx), dy = y - hy;
+        return Math.min(cap, Math.sqrt(dx * dx + dy * dy) / speed);
+    }
+
+    /**
+     * 血遁飞行中每一步：光遁头前方的怪物和黑洞被一道雷“点名”（先电白，稍后化作墨粉）；
+     * 头附近（上方 BLOOD_REACH_UP、下方 BLOOD_REACH_DOWN 以内）的平台不管在屏幕哪一边，都被化灰冲击波扫到：
+     * 近的先化、远的后化，在身后拉出一道越来越宽的 V 形粉尘（最后 BLOOD_SAFE_T 秒不再碰平台，落回来时还有路）。
+     */
+    void bloodStorm(double dt, double left) {
+        Hero d = dd;
+        zapCd -= dt;
+        stopCd -= dt;
+        double hx = d.x, hy = d.y - CENTER;
+        double visTop = camY + 6;
+        for (int i = 0; i < monsters.size(); i++) {
+            Monster m = monsters.get(i);
+            if (m.dead || m.gone || m.melt >= 0 || m.y < visTop || m.y > hy + 140) continue;
+            m.melt = 0.07 + meltDelay(m.x, m.y, hx, hy, C.BLOOD_WAVE * 1.6, 0.4);
+            m.flash = m.melt;
+            strikeBolt(hx, hy, m.x, m.y, 2.2);
+            zap();
+        }
+        for (int i = 0; i < holes.size(); i++) {
+            Hole h = holes.get(i);
+            if (h.melt >= 0 || h.y < visTop || h.y > hy + 140) continue;
+            h.melt = 0.07 + meltDelay(h.x, h.y, hx, hy, C.BLOOD_WAVE * 1.6, 0.4);
+            strikeBolt(hx, hy, h.x, h.y, 2.2);
+            zap();
+        }
+        if (left <= C.BLOOD_SAFE_T) return;
+        for (int i = 0; i < platforms.size(); i++) {
+            Platform p = platforms.get(i);
+            if (p.dead || p.melt >= 0 || p.y < hy - C.BLOOD_REACH_UP || p.y > hy + C.BLOOD_REACH_DOWN) continue;
+            tagPlatform(p, hx, hy, C.BLOOD_WAVE, 0.55);
+        }
+    }
+
+    /** 平台被化灰冲击波扫到：烧红一下，等波到了才整块崩成粉 */
+    private void tagPlatform(Platform p, double hx, double hy, double speed, double cap) {
+        p.melt = meltDelay(p.x, p.y + p.h * 0.5, hx, hy, speed, cap);
+        if (fx.size() < 300) glow(p.x, p.y + p.h * 0.5, p.w * 0.62, 0xb01c30, p.melt + 0.08, 0);
+    }
+
+    /** 每个物理步：给被扫到的平台 / 怪物 / 黑洞倒计时，到点就化作墨粉（先被雷劈中的再补一道天雷） */
+    private void meltStep(double dt) {
+        smashCd -= dt;
+        Hero d = dd;
+        double hx = d.x, hy = d.y - CENTER;
+        for (int i = 0; i < platforms.size(); i++) {
+            Platform p = platforms.get(i);
+            if (p.melt < 0 || p.dead) continue;
+            p.melt -= dt;
+            if (p.melt <= 0) powderPlatform(p);
+        }
+        boolean hit = false;
+        for (int i = 0; i < monsters.size(); i++) {
+            Monster m = monsters.get(i);
+            if (m.melt < 0 || m.dead || m.gone) continue;
+            m.melt -= dt;
+            if (m.melt > 0) continue;
+            m.melt = -1;
+            if (m.zap) skyStrike(m.x, m.y);
+            powderMonster(m);
+            hit = true;
+        }
+        for (int i = holes.size() - 1; i >= 0; i--) {
+            Hole h = holes.get(i);
+            if (h.melt < 0) continue;
+            h.melt -= dt;
+            if (h.melt > 0) continue;
+            if (h.zap) skyStrike(h.x, h.y);
+            powderHole(h);
+            holePool.add(holes.remove(i));
+            hit = true;
+        }
+        if (hit) {
+            if (smashCd <= 0) {
+                smashCd = 0.09;
+                sfx(Snd.SMASH);
+            }
+            bigHit();
+        }
+    }
+
+    /** 劈中怪物：画面顿一小下（只有几帧，有冷却，不会一直卡） */
+    void bigHit() {
+        if (stopCd <= 0) {
+            hitStop = 0.03;
+            stopCd = 0.4;
+        }
+    }
+
+    /** 天雷：从屏幕顶上劈到 (x, y)，落点炸开一圈（散去时电碎前方怪物用） */
+    void skyStrike(double x, double y) {
+        double top = camY - 30;
+        if (y - top < 40) return;
+        bolt(x + (rnd() - 0.5) * 60, top, x, y, 3.6, 0.24, 0);
+        glow(x, y, 70, 0x8a1424, 0.2, 0);
+        glow(x, y, 28, 0xffe0e4, 0.1, 0);
+        shockwave(x, y + 4, 420, 4, 0x8a1424, 0.35, 0.3, 0);
+        shake = Math.max(shake, 8);
+        zap();
+    }
+
+    /** 闪电从 (x0, y0) 劈到目标（左右循环屏幕时走最短的那一边） */
+    void strikeBolt(double x0, double y0, double tx, double ty, double w) {
+        double x1 = x0 + wrapDx(tx, x0);
+        double life = 0.16 + rnd() * 0.06;
+        bolt(x0, y0, x1, ty, w, life, 0);
+        if (Math.abs(x1 - tx) > 1) bolt(x0 + (tx - x1), y0, tx, ty, w, life, 0); // 跨边缘：另一边也画一截
+    }
+
+    /** 平台化作墨粉：整块脱落成一把粉末（带着平台自己的颜色）；上面的果实顺手收走，其它道具一起化灰 */
+    void powderPlatform(Platform p) {
+        p.dead = true;
+        p.fade = 99;
+        p.melt = -1;
+        Item it = p.item;
+        if (it != null && !it.used) {
+            it.used = true;
+            if (fruit(it.type)) giveFruit(it.type, p.x + it.ox, p.y - 18);
+        }
+        addCombo(1);
+        double hx = dd.x, hy = dd.y - CENTER;
+        // 平台多，粉末散得快一点、粒数少一点，同屏团数才压得住
+        dust(p.x, p.y + p.h * 0.5, p.w, p.h, 26, false, 1, dustVy(), 0, 0.7, p.x - wrapDx(p.x, hx), hy, PLAT_TOP[p.type & 3], PLAT_BOT[p.type & 3], false);
+        if (zapCd <= 0) {
+            zapCd = 0.07;
+            sfx(Snd.CRUMBLE);
+        }
+    }
+
+    /** 怪物化作墨粉：整只脱落成暗红粉末，一圈暗红冲击波 */
+    void powderMonster(Monster m) {
+        killMonster(m);
+        m.gone = true;
+        m.melt = -1;
+        addCombo(3);
+        double hx = dd.x, hy = dd.y - CENTER;
+        dust(m.x, m.y, m.w, m.h, 30, false, 1.25, dustVy(), 0, 0.9, m.x - wrapDx(m.x, hx), hy, 0, 0, false);
+        blastRing(m.x, m.y);
+    }
+
+    void powderHole(Hole h) {
+        addCombo(3);
+        h.melt = -1;
+        double hx = dd.x, hy = dd.y - CENTER;
+        dust(h.x, h.y, h.r * 2, h.r * 2, 28, true, 1.25, dustVy(), 0, 0.9, h.x - wrapDx(h.x, hx), hy, 0, 0, false);
+        blastRing(h.x, h.y);
+    }
+
+    private void blastRing(double x, double y) {
+        shockwave(x, y, 420, 6, 0x4a0812, 1, 0.34, 0);
+        shockwave(x, y, 300, 2, 0xe0405a, 1, 0.28, 0.03);
+        glow(x, y, 50, 0x8a1424, 0.2, 0);
+        popText(x, y - 26, rnd() < 0.5 ? "湮!" : "灭!", 26, 0x6a0c1a, 0, 0.7);
+        shake = Math.max(shake, 5);
+    }
+
+    void addCombo(int n) {
+        combo += n;
+        comboT = 0;
+    }
+
+    /**
+     * 屏幕里的怪物和黑洞（披甲墨爆时连同平台）被化灰冲击波依次扫到：从 (x, y) 往四周，近的先化。
+     * plats = 脚下和身边的平台也一起化灰（披甲时）；zap = 散去时：前方 BLOOD_AHEAD 以内的怪物和黑洞先被雷劈（电白）再化粉。
+     */
+    void bloodNova(double x, double y, boolean plats, boolean zap) {
+        double top = zap ? camY - C.BLOOD_AHEAD : camY - 30, bot = camY + H + 30;
+        double wave = zap ? C.BLOOD_BURST_WAVE : C.BLOOD_BURST_WAVE;
+        int n = 0;
+        for (int i = 0; i < monsters.size(); i++) {
+            Monster m = monsters.get(i);
+            if (m.dead || m.gone || m.y < top || m.y > bot) continue;
+            m.melt = Math.max(0.03, meltDelay(m.x, m.y, x, y, wave, 0.45));
+            m.zap = zap;
+            m.flash = m.melt;
+            if (zap) strikeBolt(x, y, m.x, m.y, 2.0);
+            n++;
+        }
+        for (int i = 0; i < holes.size(); i++) {
+            Hole h = holes.get(i);
+            if (h.y < top || h.y > bot) continue;
+            h.melt = Math.max(0.03, meltDelay(h.x, h.y, x, y, wave, 0.45));
+            h.zap = zap;
+            if (zap) strikeBolt(x, y, h.x, h.y, 2.0);
+            n++;
+        }
+        if (plats) {
+            // 墨爆的一瞬间：脚下和身边的平台也一起化灰（往上的路不动），从中心往外一圈一圈
+            for (int i = 0; i < platforms.size(); i++) {
+                Platform p = platforms.get(i);
+                if (!p.dead && p.melt < 0 && p.y > y - C.BLOOD_REACH_UP && p.y < bot) tagPlatform(p, x, y, wave, 0.45);
+            }
+            flash = Math.max(flash, 0.5);
+            flashCol = 0x8a1424;
+        }
+        if (n > 0 && zap) {
+            flash = Math.max(flash, 0.3);
+            flashCol = 0xffd0d6;
+        }
+    }
+
+    /**
+     * 披上暗红血铠（全程慢动作的转场）：
+     * 聚气（BLOOD_BURST 游戏秒，约 1 个真实秒）——暗红粉末和铠片从四面八方被吸向小海星，一团浓墨在心口聚起，三记“心跳”一圈比一圈急；
+     * 墨爆——血魔破墨而出（带悬停弹出），墨团向四面泼开，墨粉炸成一圈，化灰冲击波从中心往外扫过屏幕。
+     */
+    void bloodStartFx(double x, double y) {
+        double D = C.BLOOD_BURST;
+        novaT = D;
+        for (int i = 0; i < 22; i++) {
+            double a = ((double) i / 22) * TAU + rnd() * 0.2;
+            double r = 130 + rnd() * 60;
+            part(i % 3 == 0 ? Fx.S_SHARD : Fx.S_DOT, x + Math.cos(a) * r, y + Math.sin(a) * r, (-Math.cos(a) * r) / D,
+                    (-Math.sin(a) * r) / D, 0, 0, 3 + rnd() * 2.5, 10, BLOOD_SHARD[i % 3], D);
+        }
+        // 暗红粉末被吸进来（反向的墨粉）
+        dust(x, y, 150, 150, 34, true, 2.6, 0, 0, D, x, y, 0, 0, true);
+        dust(x, y, 90, 90, 28, true, 1.6, 0, 0, D, x, y, 0, 0, true);
+        ink(x, y, 0, 0, 40, 0x16020a, 0.9, D + 0.3, 0);
+        glow(x, y, 80, 0x3a0610, D + 0.05, 0);
+        spiral(x, y, 6, 150, 4, rnd() * TAU, -7, 0x5a0a18, D + 0.1, 0);
+        // 三记心跳：一圈比一圈急、一圈比一圈亮
+        for (int i = 0; i < 3; i++) {
+            double at = D * (0.12 + 0.32 * i);
+            shockwave(x, y, 260 + 90 * i, 3 + i * 1.5, i == 2 ? 0xe0405a : 0x8a1424, 1, 0.3, at);
+            glow(x, y, 70 + 20 * i, 0x8a1424, 0.18, at);
+        }
+        // 破墨而出
+        shockwave(x, y, 1150, 16, 0x16020a, 1, 0.7, D);
+        shockwave(x, y, 980, 9, 0x6a0a16, 1, 0.62, D + 0.02);
+        shockwave(x, y, 800, 5, 0xb01c30, 1, 0.55, D + 0.06);
+        shockwave(x, y, 640, 2.4, 0xe0405a, 1, 0.5, D + 0.1);
+        shockwave(x, y + CENTER, 1300, 7, 0x6a0a16, 0.3, 0.6, D);
+        glow(x, y, 230, 0x5a0a18, 0.55, D);
+        glow(x, y, 100, 0xc02a40, 0.3, D);
+        beam(x, y + 60, 110, 950, 0x5a0a18, 0.75, D);
+        beam(x, y + 60, 44, 800, 0xb01c30, 0.6, D + 0.03);
+        rays(x, y, 26, 0, (TAU * 25) / 26, 220, 5, 0x6a0a16, 0.55, D);
+        rays(x, y, 13, 0.12, 0.12 + (TAU * 12) / 13, 160, 2.4, 0xe0405a, 0.45, D + 0.03);
+        // 墨爆：一大团一大团的浓墨向四面泼开
+        for (int i = 0; i < 14; i++) {
+            double a = i * TAU / 14 + (rnd() - 0.5) * 0.4, sp = 140 + rnd() * 320;
+            ink(x, y, Math.cos(a) * sp, Math.sin(a) * sp * 0.9, 14 + rnd() * 16, BLOOD_INK[i % 3], 0.55 + rnd() * 0.3, 0.8 + rnd() * 0.6, D);
+        }
+        // 墨粉炸成一圈
+        dust(x, y, 40, 40, 30, true, 3.6, 0, D, 1.0, x, y, 0, 0, false);
+        dust(x, y, 90, 90, 30, true, 2.2, 0, D + 0.03, 1.0, x, y, 0, 0, false);
+        burst(x, y, 24, D, 0, TAU, 240, 760, 300, 1.4, 3, 7, 0.6, 1.2, 16, SH_SHARD, BLOOD_SHARD);
+        burst(x, y, 12, D, 0, TAU, 160, 520, 260, 1.3, 2, 4.5, 0.7, 1.3, 20, SH_SD, BLOOD_COLS);
+        popText(x, y - 64, "血遁!!", 44, 0x7a0c1c, D, 1.1);
+        shake = Math.max(shake, 15);
+        flash = Math.max(flash, 0.6);
+        flashCol = 0x16020a;
+    }
+
+    /**
+     * 血遁散去的“收势”（飞行最后 BLOOD_OUT_T 游戏秒，时间和速度一起降下来）：
+     * 光遁头四周烧红的粉末被一点点吸回来，暗红电弧收拢，心跳一样的暗红光圈，雷爆在最后一刻放。
+     */
+    void bloodOutFx() {
+        Hero d = dd;
+        double x = d.x, y = d.y - CENTER;
+        shockwave(x, y, 420, 5, 0xb01c30, 1, 0.4, 0);
+        shockwave(x, y, 260, 2.4, 0xe0405a, 1, 0.34, 0.06);
+        glow(x, y, 130, 0x5a0a18, 0.3, 0);
+    }
+
+    /** 收势期间每隔一小会儿：烧红的粉末从四周被吸回光遁头（跟着头走），头边上窜起暗红电弧，一明一暗像心跳 */
+    private void bloodOutStep(double dt, double left) {
+        outT -= dt;
+        if (outT > 0) return;
+        outT = 0.075;
+        Hero d = dd;
+        double x = d.x, y = d.y - CENTER;
+        double k = 1 - left / C.BLOOD_OUT_T; // 0..1
+        dust(x, y, 150 + 60 * k, 150 + 60 * k, 20, true, 2.2, d.vy * 0.85, 0, 0.42, x, y, 0, 0, true);
+        glow(x, y, 70 + 70 * k, 0x8a1424, 0.15, 0);
+        int nb = 1 + (int) (k * 3);
+        for (int i = 0; i < nb; i++) {
+            double a = rnd() * TAU, r = 46 + rnd() * 70;
+            bolt(x, y, x + Math.cos(a) * r, y + Math.sin(a) * r * 0.85, 1.4, 0.08 + rnd() * 0.06, 0);
+        }
+    }
+
+    /** 血遁散去：最后一记雷爆，前方一段距离内的怪物和黑洞被电白、化作粉末；暗红粉末聚成小海星弹出 */
+    void bloodEndFx() {
+        Hero d = dd;
+        double x = d.x, y = d.y - CENTER;
+        shockwave(x, y, 900, 10, 0x4a0812, 1, 0.6, 0);
+        shockwave(x, y, 700, 5, 0xb01c30, 1, 0.52, 0.05);
+        shockwave(x, y, 520, 2.4, 0xe0405a, 1, 0.46, 0.1);
+        glow(x, y, 170, 0x5a0a18, 0.45, 0);
+        rays(x, y, 22, 0, (TAU * 21) / 22, 180, 4.4, 0x6a0a16, 0.5, 0);
+        for (int i = 0; i < 10; i++) {
+            double a = i * TAU / 10 + (rnd() - 0.5) * 0.5, r = 120 + rnd() * 120;
+            bolt(x, y, x + Math.cos(a) * r, y + Math.sin(a) * r, 2, 0.2 + rnd() * 0.1, rnd() * 0.06);
+        }
+        for (int i = 0; i < 10; i++) {
+            double a = (double) i / 10 * TAU + rnd() * 0.3, sp = 100 + rnd() * 160;
+            ink(x, y, Math.cos(a) * sp, Math.sin(a) * sp, 10 + rnd() * 10, BLOOD_INK[i % 3], 0.35 + rnd() * 0.2, 0.6 + rnd() * 0.4, 0);
+        }
+        dust(x, y, 50, 50, 30, true, 3.4, 0, 0, 1.0, x, y, 0, 0, false);
+        dust(x, y, 80, 80, 26, true, 1.8, 0, 0.04, 0.6, x, y, 0, 0, true); // 一小撮粉末聚成小海星
+        burst(x, y, 18, 0, 0, TAU, 200, 600, 400, 1.4, 2.5, 6, 0.6, 1.1, 20, SH_SHARD, BLOOD_SHARD);
+        popText(x, y - 50, "雷爆!!", 34, 0x7a0c1c, 0, 0.9);
+        shake = Math.max(shake, 12);
+        flash = Math.max(flash, 0.4);
+        flashCol = 0x8a1424;
+        bloodNova(x, y, false, true);
+    }
+
+    // ---------- 倒霉蘑菇 ----------
+    private static final int[] SPORE_COLS = {0xa8e04a, 0xc89aff, 0x7a3aa8};
+
+    /** 吃到倒霉蘑菇：一团紫色孢子炸开，接下来 C.DOOM_T 秒里踩过的平台都会碎（再吃一个就重新计时） */
+    void eatDoom(double x, double y) {
+        doom = true;
+        doomLeftT = C.DOOM_T;
+        doomT = 0;
+        for (int i = 0; i < 10; i++) {
+            double a = (double) i / 10 * TAU + rnd() * 0.3, sp = 80 + rnd() * 150;
+            ink(x, y, Math.cos(a) * sp, Math.sin(a) * sp * 0.8, 9 + rnd() * 9, i % 2 == 0 ? 0x3a1250 : 0x5a2a7a, 0.35 + rnd() * 0.2, 0.7 + rnd() * 0.4, 0);
+        }
+        shockwave(x, y, 420, 6, 0x7a3aa8, 1, 0.45, 0);
+        shockwave(x, y, 300, 2.5, 0xa8e04a, 1, 0.38, 0.05);
+        glow(x, y, 90, 0x9a5ac8, 0.35, 0);
+        burst(x, y, 16, 0, 0, TAU, 80, 300, -60, 1.6, 2, 4.5, 0.8, 1.4, 14, SH_DS, SPORE_COLS);
+        popText(x, y - 50, "倒霉!!", 32, 0x7a3aa8, 0, 1.0);
+        shake = Math.max(shake, 5);
+        flash = Math.max(flash, 0.22);
+        flashCol = 0xd8c0ff;
+        sfx(Snd.DOOM);
+    }
+
+    /** 倒霉蘑菇生效时：刚踩过的平台碎成两半掉下去，冒一小团紫色孢子 */
+    void crumble(Platform p) {
+        if (p.dead) return;
+        p.dead = true;
+        p.fade = 99;
+        for (int s = -1; s <= 1; s += 2) {
+            Debris q = take(debrisPool);
+            if (q == null) q = new Debris();
+            q.type = p.type;
+            q.hot = 0;
+            q.rot = 0;
+            q.x = p.x + (s * p.w) / 4;
+            q.y = p.y;
+            q.w = p.w / 2;
+            q.h = p.h;
+            q.vx = s * (40 + rnd() * 30);
+            q.vy = 40;
+            q.vr = s * (2 + rnd() * 2);
+            debris.add(q);
+        }
+        if (fx.size() < 300) burst(p.x, p.y + 4, 6, 0, -PI * 0.9, -PI * 0.1, 40, 140, -40, 1.8, 1.8, 3.4, 0.5, 0.9, 40, SH_DS, SPORE_COLS);
+        sfx(Snd.CRUMBLE);
+    }
+
+    /** 倒霉蘑菇剩余的比例（HUD 用） */
+    public double doomLeft() {
+        if (!doom) return 0;
+        return clamp(doomLeftT / C.DOOM_T, 0, 1);
+    }
+
+    // ---------- 随机宝箱 ----------
+    /** 史诗级道具池（权重）：飞翼、紫黑飞翼、暗夜斗篷、变身药剂、暗红血铠 */
+    static final int[] CHEST_POOL = {I_WINGS, I_DARK, I_CLOAK, I_DRAGON, I_BLOOD};
+    static final double[] CHEST_W = {0.26, 0.24, 0.2, 0.15, 0.15};
+    static final String[] CHEST_NAME = {"宝箱 · 飞翼", "宝箱 · 紫黑飞翼", "宝箱 · 暗夜斗篷", "宝箱 · 赤焰飞龙", "宝箱 · 暗红血铠"};
+    /** 普通道具池（权重）：喷气背包、螺旋桨帽、蹦床、弹簧 */
+    static final int[] CHEST_PLAIN_POOL = {I_JET, I_PROP, I_TRAMP, I_SPRING};
+    static final double[] CHEST_PLAIN_W = {0.34, 0.30, 0.20, 0.16};
+    static final String[] CHEST_PLAIN_NAME = {"宝箱 · 喷气背包", "宝箱 · 螺旋桨帽", "宝箱 · 蹦床", "宝箱 · 弹簧"};
+
+    /** 宝箱开出的结果（调试 / 测试用）：0 = 史诗道具，1 = 普通道具，2 = 生命 -1 */
+    public int chestKind;
+    /** 开出的是哪个道具（Entities.I_*），生命 -1 时为 -1 */
+    public int chestItem = -1;
+
+    static int pickWeighted(double[] w, double u) {
+        double acc = 0;
+        for (int i = 0; i < w.length; i++) {
+            acc += w[i];
+            if (u < acc) return i;
+        }
+        return w.length - 1;
+    }
+
+    /**
+     * 打开随机宝箱：按 4 : 4 : 3 的概率开出 史诗级道具（立刻用上）/ 普通道具（立刻用上）/ 生命 -1
+     * （没有生命可扣时当场毙命）。
+     */
+    void openChest(double x, double y) {
+        chestT = 0;
+        double r = rng.next();
+        if (r >= C.CHEST_EPIC_P + C.CHEST_PLAIN_P) {
+            chestGood = false;
+            chestKind = 2;
+            chestItem = -1;
+            boolean had = lives > 0;
+            curseFx(x, y, had);
+            sfx(Snd.CURSE);
+            if (had) {
+                lives--;
+                reviveT = 0;
+            } else {
+                // 赌命：一条命都没有的时候开出诅咒，当场毙命
+                Hero d = dd;
+                d.state = DEAD;
+                d.stateT = 0;
+                d.vy = -320;
+                d.vx = (rnd() < 0.5 ? -1 : 1) * 80;
+                d.shield = 0;
+                sfx(Snd.HIT);
+            }
+            return;
+        }
+        chestGood = true;
+        if (r < C.CHEST_EPIC_P) {
+            chestKind = 0;
+            int k = pickWeighted(CHEST_W, rng.next());
+            chestItem = CHEST_POOL[k];
+            chestFx(x, y, CHEST_NAME[k], true);
+            sfx(Snd.CHEST);
+            startFlight(chestItem);
+        } else {
+            chestKind = 1;
+            int k = pickWeighted(CHEST_PLAIN_W, rng.next());
+            chestItem = CHEST_PLAIN_POOL[k];
+            chestFx(x, y, CHEST_PLAIN_NAME[k], false);
+            sfx(Snd.CHEST_PLAIN);
+            if (chestItem == I_SPRING || chestItem == I_TRAMP) boost(chestItem);
+            else startFlight(chestItem);
+        }
+    }
+
+    /** 开出好东西：箱子炸开，金币和木屑四溅，金光冲天，头顶亮出开到的道具名 */
+    void chestFx(double x, double y, String name, boolean epic) {
+        if (!epic) {
+            // 普通道具：箱子弹开，金币和木屑蹦出来，没有光柱
+            shockwave(x, y, 380, 5, 0xffd65c, 1, 0.38, 0);
+            glow(x, y, 70, 0xffe27a, 0.28, 0);
+            burst(x, y, 9, 0, -PI * 0.95, -PI * 0.05, 160, 400, 900, 1.2, 3, 5, 0.5, 0.9, 16, SH_SSD, CHEST_COLS);
+            burst(x, y, 6, 0, -PI, 0, 100, 300, 900, 1.2, 2.4, 4, 0.5, 0.8, 16, SH_SHARD, CHEST_WOOD);
+            popText(x, y - 70, name, 20, 0xb08a3c, 0.05, 1.0);
+            shake = Math.max(shake, 3);
+            return;
+        }
+        shockwave(x, y, 520, 7, 0xffd65c, 1, 0.45, 0);
+        shockwave(x, y, 380, 3, 0xffffff, 1, 0.4, 0.04);
+        glow(x, y, 110, 0xffe27a, 0.35, 0);
+        beam(x, y + 10, 60, 420, 0xffe278, 0.5, 0);
+        rays(x, y, 18, -PI, 0, 120, 3.6, 0xffd65c, 0.45, 0);
+        burst(x, y, 14, 0, -PI * 0.95, -PI * 0.05, 200, 520, 900, 1.2, 3.5, 6, 0.6, 1.0, 16, SH_SSD, CHEST_COLS);
+        burst(x, y, 8, 0, -PI, 0, 120, 360, 900, 1.2, 2.6, 4.4, 0.5, 0.8, 16, SH_SHARD, CHEST_WOOD);
+        popText(x, y - 92, name, 22, 0xd89a1c, 0.05, 1.2);
+    }
+
+    private static final int[] CHEST_WOOD = {0xa8683a, 0x7a4622, 0xffd65c};
+
+    /** 开出诅咒：一股黑紫色的烟冒出来，碎掉的心往下掉 */
+    void curseFx(double x, double y, boolean lost) {
+        for (int i = 0; i < 8; i++) {
+            double a = -PI / 2 + (rnd() - 0.5) * 2.2, sp = 60 + rnd() * 120;
+            ink(x, y, Math.cos(a) * sp, Math.sin(a) * sp, 9 + rnd() * 8, CURSE_COLS[i % 3], 0.4 + rnd() * 0.2, 0.7 + rnd() * 0.4, 0);
+        }
+        shockwave(x, y, 340, 5, 0x5a1a3a, 1, 0.42, 0);
+        burst(x, y, 8, 0, -PI * 0.9, -PI * 0.1, 80, 220, 500, 1.4, 2.5, 4.5, 0.6, 1.0, 12, SH_SHARD, CHEST_WOOD);
+        burst(x, y, lost ? 6 : 10, 0.05, -PI * 0.8, -PI * 0.2, 60, 160, 700, 1.2, 4, 6, 0.8, 1.1, 10, SH_HEART, CURSE_COLS);
+        popText(x, y - 50, lost ? "生命 -1" : "致命诅咒!!", lost ? 26 : 32, 0x8a2a4a, 0, 1.0);
+        shake = Math.max(shake, lost ? 7 : 11);
+        flash = Math.max(flash, lost ? 0.25 : 0.45);
+        flashCol = 0x5a1a3a;
+        if (!lost) {
+            shockwave(x, y, 620, 9, 0x2d0c1e, 1, 0.55, 0.03);
+            glow(x, y, 120, 0x5a1a3a, 0.4, 0);
+        }
+    }
+
     void bounce(double v, double kick) {
         Hero d = dd;
         // 脚一下子被平台挡住，身体靠惯性往前栽一下
@@ -1681,6 +2425,7 @@ public final class Game {
             // 弹簧 / 蹦床也算道具：冲到顶以后慢慢飘下来
             d.glide = C.GLIDE_T * 0.8;
             d.glideCol = bestIt.type == I_SPRING ? GL_GOLD : GL_FIRE;
+            if (doom) crumble(p);
             return;
         }
         d.y = bestY;
@@ -1693,6 +2438,8 @@ public final class Game {
         if (p.type == P_WHITE) {
             p.dead = true;
             p.fade = 0;
+        } else if (doom) {
+            crumble(p);
         }
     }
 
@@ -1703,6 +2450,8 @@ public final class Game {
             Debris q = take(debrisPool);
             if (q == null) q = new Debris();
             q.rot = 0;
+            q.type = p.type;
+            q.hot = 0;
             q.x = p.x + (s * p.w) / 4;
             q.y = p.y;
             q.w = p.w / 2;
@@ -1724,7 +2473,9 @@ public final class Game {
             double dx = wrapDx(d.x, p.x + it.ox);
             if (Math.abs(dx) < it.w / 2 + C.HALF_W - 3 && d.y > p.y - it.h - 4 && d.y - C.BODY_H < p.y) {
                 it.used = true;
-                startFlight(it.type);
+                if (it.type == I_CHEST) openChest(p.x + it.ox, p.y - it.h * 0.5);
+                else if (it.type == I_DOOM) eatDoom(p.x + it.ox, p.y - it.h * 0.5);
+                else startFlight(it.type);
                 return;
             }
         }
@@ -1734,10 +2485,20 @@ public final class Game {
     void startFlight(int type) {
         Hero d = dd;
         d.state = type == I_PROP ? PROPELLER : type == I_JET ? JETPACK : type == I_DARK ? DARKWINGS : type == I_DRAGON ? DRAGON
-                : type == I_CLOAK ? CLOAK : WINGS;
+                : type == I_CLOAK ? CLOAK : type == I_BLOOD ? BLOOD : WINGS;
         d.stateT = 0;
-        d.vy = Math.min(d.vy, type == I_DRAGON ? -700 : type == I_CLOAK ? -900 : type == I_DARK ? -560 : type == I_WINGS ? -450 : -300);
-        if (type == I_CLOAK) cometN = 0;
+        d.vy = Math.min(d.vy, type == I_DRAGON ? -700 : type == I_CLOAK || type == I_BLOOD ? -900 : type == I_DARK ? -560 : type == I_WINGS ? -450 : -300);
+        if (type == I_CLOAK || type == I_BLOOD) {
+            cometN = 0;
+            cometKind = type == I_BLOOD ? 1 : 0;
+        }
+        if (type == I_BLOOD) {
+            combo = 0;
+            novaT = 0;
+            bloodOut = false;
+            slowAfter = 0;
+        }
+        zapCd = 0;
         d.glide = d.glideK = d.fallK = 0;
         if (type == I_DARK) d.spinDir = d.vx < -20 ? -1 : d.vx > 20 ? 1 : (d.facing != 0 ? d.facing : 1);
         whirT = 0.3;
@@ -1745,13 +2506,13 @@ public final class Game {
         breathCd = 0.12;
         roarCd = 1.1;
         itemFx(type, d.x, d.y - CENTER);
-        sfx(type == I_DRAGON ? Snd.DRAGON : type == I_CLOAK ? Snd.CLOAK : type == I_DARK ? Snd.DARKWINGS : type == I_WINGS ? Snd.WINGS : Snd.PICKUP);
+        sfx(type == I_DRAGON ? Snd.DRAGON : type == I_BLOOD ? Snd.BLOOD : type == I_CLOAK ? Snd.CLOAK : type == I_DARK ? Snd.DARKWINGS : type == I_WINGS ? Snd.WINGS : Snd.PICKUP);
     }
 
     /** 生命果实 / 幸运果实：活着就能收，飞行中顺路也算（飞龙身体大，收得更宽） */
     void fruits() {
         Hero d = dd;
-        boolean dragon = d.state == DRAGON;
+        boolean dragon = d.state == DRAGON || d.state == BLOOD;
         double reach = dragon ? 46 : C.HALF_W - 3;
         double top = d.y - (dragon ? 80 : C.BODY_H), bot = d.y + (dragon ? 60 : 0);
         for (int i = 0; i < platforms.size(); i++) {
@@ -1782,9 +2543,10 @@ public final class Game {
     }
 
     /** 踩到章鱼怪后继承章鱼之力：向上高速喷流飞行约 2500 分 */
-    void startOctopus(double fx, double fy) {
+    void startOctopus(double fx, double fy, int tier) {
         Hero d = dd;
         d.state = OCTOPUS;
+        d.octoTier = clampTier(tier);
         d.stateT = 0;
         d.vy = Math.min(d.vy, -450);
         d.glide = d.glideK = d.fallK = 0;
@@ -1802,22 +2564,44 @@ public final class Game {
             giveFruit(type, d.x, d.y - CENTER);
             return;
         }
+        if (type == I_CHEST) {
+            openChest(d.x, d.y - CENTER);
+            return;
+        }
+        if (type == I_DOOM) {
+            eatDoom(d.x, d.y - CENTER);
+            return;
+        }
         if (type == I_SPRING || type == I_TRAMP) {
-            puff(d.x, d.y, 6, 120);
-            ring(d.x, d.y);
-            itemFx(type, d.x, d.y);
-            bounce(type == I_SPRING ? C.SPRING_V : C.TRAMP_V, type == I_SPRING ? 1.5 : 2);
-            sfx(type == I_SPRING ? Snd.SPRING : Snd.TRAMP);
-            d.glide = C.GLIDE_T * 0.8;
-            d.glideCol = type == I_SPRING ? GL_GOLD : GL_FIRE;
+            boost(type);
             return;
         }
         startFlight(type);
     }
 
+    /** 直接给主角一次弹簧 / 蹦床的弹跳（宝箱开出弹簧 / 蹦床、调试时用），和踩上去走同一套效果 */
+    void boost(int type) {
+        Hero d = dd;
+        puff(d.x, d.y, 6, 120);
+        ring(d.x, d.y);
+        itemFx(type, d.x, d.y);
+        bounce(type == I_SPRING ? C.SPRING_V : C.TRAMP_V, type == I_SPRING ? 1.5 : 2);
+        sfx(type == I_SPRING ? Snd.SPRING : Snd.TRAMP);
+        d.glide = C.GLIDE_T * 0.8;
+        d.glideCol = type == I_SPRING ? GL_GOLD : GL_FIRE;
+    }
+
     /** 调试 / CI 截图用：直接触发章鱼之力 */
     public void debugGiveOctopus() {
-        startOctopus(dd.x, dd.y - CENTER);
+        startOctopus(dd.x, dd.y - CENTER, C.OCTO_TIERS - 1);
+    }
+
+    public void debugGiveOctopus(int tier) {
+        startOctopus(dd.x, dd.y - CENTER, tier);
+    }
+
+    static int clampTier(int t) {
+        return t < 0 ? 0 : t >= C.OCTO_TIERS ? C.OCTO_TIERS - 1 : t;
     }
 
     void hazards() {
@@ -1851,7 +2635,7 @@ public final class Game {
                     if (m.kind == M_OCTO) {
                         m.vy = 180;
                         m.vx = rand(-90, 90);
-                        startOctopus(m.x, m.y);
+                        startOctopus(m.x, m.y, m.tier);
                         return;
                     }
                     d.glide = 0;
@@ -1903,17 +2687,21 @@ public final class Game {
         Hero d = dd;
         double cy = d.y - CENTER;
         boolean dragon = d.state == DRAGON;
-        double R = dragon ? 54 : (d.state == DARKWINGS ? 34 : d.state == CLOAK ? 32 : 30) * HS;
+        double R = dragon ? 54 : (d.state == DARKWINGS ? 34 : d.state == CLOAK ? 32 : d.state == BLOOD ? 46 : 30) * HS;
         if (dragon) cy -= 10;
         for (int i = 0; i < monsters.size(); i++) {
             Monster m = monsters.get(i);
             if (m.dead) continue;
             double dx = wrapDx(d.x, m.x);
             if (Math.abs(dx) < m.w / 2 + R && Math.abs(cy - m.y) < m.h / 2 + R + (dragon ? 40 : 0)) {
-                killMonster(m);
-                m.vy = -520;
-                m.vx = (dx >= 0 ? -1 : 1) * rand(120, 220);
-                smashFx(m.x, m.y);
+                if (d.state == BLOOD) {
+                    powderMonster(m);
+                } else {
+                    killMonster(m);
+                    m.vy = -520;
+                    m.vx = (dx >= 0 ? -1 : 1) * rand(120, 220);
+                    smashFx(m.x, m.y);
+                }
                 sfx(Snd.SMASH);
             }
         }
@@ -1924,7 +2712,8 @@ public final class Game {
             double rr = h.r + R;
             if (dx * dx + dy * dy < rr * rr) {
                 holePool.add(holes.remove(i));
-                smashFx(h.x, h.y);
+                if (d.state == BLOOD) powderHole(h);
+                else smashFx(h.x, h.y);
                 sfx(Snd.SMASH);
             }
         }
@@ -2046,6 +2835,7 @@ public final class Game {
 
     /** 平台移动、怪物、子弹、碎片等不涉及小海星的更新 */
     void stepWorld(double dt) {
+        meltStep(dt);
         shake = shake > 0.05 ? shake * Math.exp(-13 * dt) : 0;
         flash = flash > 0.004 ? Math.max(0, flash - dt * 2.4) : 0;
         double bottom = camY + H;
@@ -2075,6 +2865,10 @@ public final class Game {
 
         for (int i = monsters.size() - 1; i >= 0; i--) {
             Monster m = monsters.get(i);
+            if (m.gone) {
+                monPool.add(monsters.remove(i));
+                continue;
+            }
             m.t += dt;
             if (m.flash > 0) m.flash -= dt;
             if (m.dead) {
@@ -2177,11 +2971,12 @@ public final class Game {
             q.x += q.vx * dt;
             q.y += q.vy * dt;
             q.rot += q.vr * dt;
+            if (q.hot > 0) q.hot = Math.max(0, q.hot - dt * 1.4);
             if (q.y > bottom + 100) debrisPool.add(debris.remove(i));
         }
 
         // 特效：原地压缩（保持顺序），过期的放回对象池
-        int w = 0;
+        int w = 0, nd = 0;
         for (int i = 0, n = fx.size(); i < n; i++) {
             Fx f = fx.get(i);
             boolean alive = true;
@@ -2230,6 +3025,10 @@ public final class Game {
                         f.y += f.vy * dt;
                         break;
                     }
+                    case Fx.DUST:
+                        f.x += f.vx * dt;
+                        f.y += f.vy * dt;
+                        break;
                     case Fx.FIRE:
                     case Fx.STREAK:
                         f.vy *= Math.exp(-1.2 * dt);
@@ -2241,10 +3040,13 @@ public final class Game {
                 }
                 if (f.life <= 0) alive = false;
             }
-            if (alive) fx.set(w++, f);
-            else fxPool.add(f);
+            if (alive) {
+                if (f.k == Fx.DUST) nd++;
+                fx.set(w++, f);
+            } else fxPool.add(f);
         }
         for (int i = fx.size() - 1; i >= w; i--) fx.remove(i);
+        dustN = nd;
 
         for (int i = sparks.size() - 1; i >= 0; i--) {
             Spark s = sparks.get(i);

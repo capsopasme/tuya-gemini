@@ -19,7 +19,7 @@ final class Ui {
     static final int MENU = 0, PLAY = 1, PAUSE = 2, OVER = 3, SCORES = 4, SETTINGS = 5;
     // 按钮
     static final int B_PLAY = 1, B_SCORES = 2, B_SETTINGS = 3, B_RESUME = 4, B_MENU = 5, B_AGAIN = 6, B_BACK = 7,
-            B_CHILL = 8, B_SOUND = 9, B_SENS = 10, B_HERO = 11, B_FPS = 12, B_PERF = 13;
+            B_CHILL = 8, B_SOUND = 9, B_SENS = 10, B_HERO = 11, B_FPS = 12, B_PERF = 13, B_VIBE = 14;
     static final String[] SENS_LABEL = {"低", "中", "高"};
 
     static final class Btn {
@@ -32,9 +32,11 @@ final class Ui {
     int screen = MENU;
     double t, dt, tIn = 1;
     int pressed;
-    final Btn[] buttons = new Btn[8];
+    final Btn[] buttons = new Btn[9];
     int nButtons;
     final float[] springX = new float[16], springV = new float[16];
+    /** 设备有没有振动马达（没有就在设置里显示“不支持”） */
+    boolean vibSupported = true;
     float meterX;
     boolean layoutDirty = true;
 
@@ -44,9 +46,9 @@ final class Ui {
     final Tilt tilt;
     final Hero fake = new Hero();
     private final Paint titleFill = new Paint(Paint.ANTI_ALIAS_FLAG);
-    private LinearGradient[] btnGrad = new LinearGradient[8];
-    private float[] btnGradH = new float[8];
-    private boolean[] btnGradP = new boolean[8];
+    private LinearGradient[] btnGrad = new LinearGradient[9];
+    private float[] btnGradH = new float[9];
+    private boolean[] btnGradP = new boolean[9];
     private int nBtnGrad;
 
     Ui(Scene scene, Store store, Tilt tilt) {
@@ -69,14 +71,14 @@ final class Ui {
     }
 
     static float setY(float H) {
-        return H < 520 ? 0.2f : H < 600 ? 0.21f : 0.24f;
+        return H < 520 ? 0.17f : H < 600 ? 0.2f : 0.23f;
     }
 
     static float setRow(float H) {
         return H < 520 ? 42 : H < 600 ? 47 : 54;
     }
 
-    static final int SET_N = 6;
+    static final int SET_N = 7;
 
     /** 切换界面：所有进场动画从头开始。quiet = 不要进场动画 */
     void go(int s, boolean quiet) {
@@ -138,10 +140,11 @@ final class Ui {
             boolean has3d = scene.has3d();
             btn(B_CHILL, "畅快模式：" + (store.chill ? "开" : "关"), y0, 190, bh, false, false);
             btn(B_SOUND, "声音：" + (store.sound ? "开" : "关"), y0 + R, 190, bh, false, false);
-            btn(B_SENS, "灵敏度：" + SENS_LABEL[store.sens], y0 + R * 2, 190, bh, false, false);
-            btn(B_HERO, "主角：" + (store.hero3d && has3d ? "3D" : "2D") + (has3d ? "" : "（不支持3D）"), y0 + R * 3, 190, bh, false, !has3d);
-            btn(B_FPS, store.fps == 60 ? "帧率：60（省电）" : "帧率：120", y0 + R * 4, 190, bh, false, store.fps == 60);
-            btn(B_PERF, "性能信息：" + (store.perf ? "开" : "关"), y0 + R * 5, 190, bh, false, false);
+            btn(B_VIBE, vibSupported ? "震动：" + (store.vibrate ? "开" : "关") : "震动：不支持", y0 + R * 2, 190, bh, false, !vibSupported);
+            btn(B_SENS, "灵敏度：" + SENS_LABEL[store.sens], y0 + R * 3, 190, bh, false, false);
+            btn(B_HERO, "主角：" + (store.hero3d && has3d ? "3D" : "2D") + (has3d ? "" : "（不支持3D）"), y0 + R * 4, 190, bh, false, !has3d);
+            btn(B_FPS, store.fps == 60 ? "帧率：60（省电）" : "帧率：120", y0 + R * 5, 190, bh, false, store.fps == 60);
+            btn(B_PERF, "性能信息：" + (store.perf ? "开" : "关"), y0 + R * 6, 190, bh, false, false);
             btn(B_BACK, "返回", y0 + R * (SET_N - 1) + R + 4, 140, bh < 42 ? 38 : 42, false, false);
         }
     }
