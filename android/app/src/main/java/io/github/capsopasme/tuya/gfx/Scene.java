@@ -389,7 +389,7 @@ public final class Scene {
                 }
                 case Fx.GHOST:
                     p.ga = 1;
-                    if (f.d.state == Hero.NORMAL || Hero.flying(f.d.state) || f.d.state == Hero.BLINK) hero.ghost(f.d, fx, fy, al * (f.d.state == Hero.BLINK ? 0.55f : 0.42f), f.col);
+                    if (f.d.state == Hero.NORMAL || Hero.flying(f.d.state) || f.d.state == Hero.BLINK) hero.ghost(f.d, fx, fy, f.n == 1 ? al * (0.35f + 0.65f * al) : al * (f.d.state == Hero.BLINK ? 0.55f : 0.42f) * (f.r > 0 ? (float) f.r : 1), f.col, f.n);
                     break;
                 case Fx.FEATHER:
                     sprites.feather(c, f.dark, fx, fy, (float) f.r, deg((float) f.rot), Math.min(1, al * 2), p.bmp);
@@ -1042,7 +1042,8 @@ public final class Scene {
         p.ga = ga0;
     }
 
-    private RadialGradient vigG;
+    private RadialGradient vigG, vigD;
+    private boolean dragonCine;
 
     /** 血遁进场 / 散场的“转场暗角”强度 0..1：聚气时越来越暗，墨爆后散开；散去的收势时再暗下来，雷爆后慢慢褪去 */
     static float cineK(Game g, Hero d) {
@@ -1052,7 +1053,13 @@ public final class Scene {
             if (st < C.BLOOD_BURST) k = st / (float) C.BLOOD_BURST;
             else if (st < C.BLOOD_BURST + 0.35f) k = 1 - (st - (float) C.BLOOD_BURST) / 0.35f;
             if (left < C.BLOOD_OUT_T) k = Math.max(k, 0.85f * (1 - Math.max(0, left) / (float) C.BLOOD_OUT_T));
-        } else if (g.slowAfter > 0) k = 0.6f * (float) (g.slowAfter / C.BLOOD_OUT_AFTER);
+        } else if (d.state == Hero.DRAGON) {
+            // 化龙：聚气时四周越来越暗，破身而出后散开；退场收势再暗下来
+            float st = (float) d.stateT, left = (float) (C.DRAGON_T - d.stateT);
+            if (st < C.DRAGON_BURST) k = st / (float) C.DRAGON_BURST;
+            else if (st < C.DRAGON_BURST + 0.35f) k = 1 - (st - (float) C.DRAGON_BURST) / 0.35f;
+            if (left < C.DRAGON_OUT_T) k = Math.max(k, 0.8f * (1 - Math.max(0, left) / (float) C.DRAGON_OUT_T));
+        } else if (g.slowAfter > 0) k = 0.6f * (float) (g.slowAfter / g.slowAfterT);
         return clamp(k, 0, 1);
     }
 
@@ -1061,6 +1068,8 @@ public final class Scene {
         if (k <= 0.01f) return;
         Pen p = pen;
         if (vigG == null) vigG = Grad.radial(0, 0, 1, new int[]{0x00200408, 0x00200408, 0x8c200408, 0xf2100206}, new float[]{0, 0.42f, 0.78f, 1});
+        if (vigD == null) vigD = Grad.radial(0, 0, 1, new int[]{0x00300800, 0x00300800, 0x8c3a0c02, 0xf2180400}, new float[]{0, 0.42f, 0.78f, 1});
+        RadialGradient vigG = dragonCine ? vigD : this.vigG;
         float cx = (v.x0 + v.x1) / 2, cy = (v.y0 + v.y1) / 2;
         float R = (float) Math.hypot(v.x1 - v.x0, v.y1 - v.y0) * 0.5f;
         float beat = 0.88f + 0.12f * (float) Math.sin(clock * 14);
@@ -1212,6 +1221,7 @@ public final class Scene {
         if (g.combo > 0 && (d.state == Hero.BLOOD || g.comboT < 1.6)) combo(c, g, d.state == Hero.BLOOD, frozen ? 0 : sh);
         if (d.state == Hero.DRAGON) heat(c, (float) d.stateT, (float) (C.DRAGON_T - d.stateT), false);
         else if (d.state == Hero.BLOOD) heat(c, (float) d.stateT, (float) (C.BLOOD_T - d.stateT), true);
+        dragonCine = d.state == Hero.DRAGON || (g.slowAfter > 0 && g.slowAfterT == C.DRAGON_OUT_AFTER && d.state != Hero.BLOOD);
         vignette(c, cineK(g, d));
         if (!frozen && g.flash > 0.004) p.rectFill(v.x0, v.y0, v.x1 - v.x0, v.y1 - v.y0, Pen.rgba(g.flashCol, clamp((float) g.flash, 0, 1)));
         letterbox(c);

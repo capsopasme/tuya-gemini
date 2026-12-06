@@ -46,6 +46,9 @@ public final class Hero {
     /** 体操动作：种类 / 起跳后的秒数 / 团身程度（0 展开 → 1 抱成一团）/ 张开程度（0 自然 → 1 大字亮相）/ 翻腾方向 */
     public int trick = TRICK_NONE;
     public double trickT, tuck, flare;
+    /** 蝴蝶扭转：横躺程度（0 站立 → 1 完全横躺在水平面内）/ 绕竖直轴转过的角度 / 头朝向（±1） */
+    public double flat, yaw;
+    public int flatDir = 1;
     /** 闪现这一次的距离（分） */
     public double blinkPts;
 
@@ -70,6 +73,8 @@ public final class Hero {
         sx = sy = tx = ty = t = 0;
         trick = TRICK_NONE;
         trickT = tuck = flare = blinkPts = 0;
+        flat = yaw = 0;
+        flatDir = 1;
     }
 
     public void copyFrom(Hero o) {
@@ -81,6 +86,7 @@ public final class Hero {
         roll = o.roll; rollV = o.rollV; spinDir = o.spinDir; axis = o.axis; glide = o.glide;
         glideK = o.glideK; fallK = o.fallK; glideCol = o.glideCol; octoTier = o.octoTier; sx = o.sx; sy = o.sy; tx = o.tx; ty = o.ty; t = o.t;
         trick = o.trick; trickT = o.trickT; tuck = o.tuck; flare = o.flare; blinkPts = o.blinkPts;
+        flat = o.flat; yaw = o.yaw; flatDir = o.flatDir;
     }
 
     /** 菜单里用的假小海星：没有物理，用落地后的衰减余弦模拟肚子的 duang duang */
@@ -108,5 +114,6 @@ public final class Hero {
         shield = 0;
         trick = TRICK_NONE;
         trickT = tuck = flare = 0;
+        flat = yaw = 0;
     }
 }

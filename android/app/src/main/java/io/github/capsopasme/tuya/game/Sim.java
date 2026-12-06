@@ -22,7 +22,7 @@ public final class Sim {
     static final String[] SND = {"jump", "spring", "tramp", "break", "shoot", "hit", "mdie", "stomp", "pickup", "prop", "jet", "wings",
             "darkwings", "darkflap", "flap", "smash", "fall", "hole", "abduct", "over", "click",
             "life", "revive", "luck", "dragon", "dragonflap", "fireball", "boom", "cloak", "whoosh", "octopus", "octojet",
-            "blood", "zap", "thunder", "chest", "curse", "doom", "crumble", "chest_plain", "blood_out", "blood_end", "blood_bolt", "blink", "blink_land"};
+            "blood", "zap", "thunder", "chest", "curse", "doom", "crumble", "chest_plain", "blood_out", "blood_end", "blood_bolt", "blink", "blink_land", "dragon_charge", "dragon_out"};
 
     public static void main(String[] args) {
         if (args.length > 0 && args[0].equals("trace")) {
@@ -468,7 +468,10 @@ public final class Sim {
         g.monsters.add(m2);
         g.holes.add(new Hole(80, 300, 28));
         g.debugGive(I_DRAGON);
+        // 化龙是慢动作转场：聚气约 1 真实秒，龙吼在破身而出的那一刻才炸
+        for (int i = 0; i < 120 * 3 / 2 && !(m1.dead && m2.dead); i++) g.update(DT, 0);
         if (!m1.dead || !m2.dead || !g.holes.isEmpty()) fails.add("变身时的龙吼没有清掉屏幕里的怪物 / 黑洞");
+        dragonTransitionTests(fails);
         // 飞行中：前方的怪物被龙息火球或身体撞碎
         int killed = 0, total = 0;
         for (int i = 0; i < 300; i++) {
@@ -621,6 +624,59 @@ public final class Sim {
         if (hi - lo < 300) fails.add("闪现距离应该是随机的（范围太窄）：" + lo + "~" + hi);
     }
 
+    /** 化龙转场：进场聚气慢放 -> 破身而出 -> 时间恢复；退场减速收势 -> 小海星聚形，慢动作再持续一小会儿 */
+    static void dragonTransitionTests(List<String> fails) {
+        Game g = bare(21);
+        g.dd.x = 160;
+        g.dd.y = g.dd.prevY = 400;
+        g.dd.vy = -300;
+        g.debugGive(I_DRAGON);
+        double minIntro = 9, maxVyIntro = 0, introReal = 0;
+        int popStep = -1;
+        for (int i = 0; i < 120 * 4; i++) {
+            g.update(DT, 0);
+            g.nEvents = 0;
+            if (g.dd.stateT < C.DRAGON_BURST) {
+                minIntro = Math.min(minIntro, g.timeScale);
+                if (g.dd.stateT > C.DRAGON_BURST * 0.5) maxVyIntro = Math.max(maxVyIntro, Math.abs(g.dd.vy));
+                introReal = (i + 1) * DT;
+            }
+            if (popStep < 0 && g.dd.stateT >= C.DRAGON_BURST) popStep = i;
+        }
+        if (!(Math.abs(minIntro - C.DRAGON_SLOW) < 0.01)) fails.add("化龙聚气应按 " + C.DRAGON_SLOW + " 倍速慢放，实际最低 " + minIntro);
+        if (!(maxVyIntro < 120)) fails.add("化龙聚气后半段人应几乎定在半空，最大速度 " + maxVyIntro);
+        if (!(Math.abs(introReal - C.DRAGON_INTRO_REAL) < 0.08)) fails.add("聚气应约 " + C.DRAGON_INTRO_REAL + " 真实秒，实际 " + introReal);
+        if (g.dd.state != Hero.DRAGON) fails.add("聚气之后应进入飞龙飞行");
+        if (!(g.timeScale > 0.99)) fails.add("破身而出之后时间应恢复正常流速，实际 " + g.timeScale);
+        // 一直飞到结束
+        double minOut = 9, outReal = 0;
+        boolean inOut = false;
+        int guard = 0;
+        while (g.dd.state == Hero.DRAGON && guard++ < 120 * 30) {
+            g.update(DT, 0);
+            g.nEvents = 0;
+            if (C.DRAGON_T - g.dd.stateT < C.DRAGON_OUT_T) {
+                inOut = true;
+                minOut = Math.min(minOut, g.timeScale);
+                outReal += DT;
+            }
+        }
+        if (g.dd.state == Hero.DRAGON) {
+            fails.add("飞龙一直没有结束");
+            return;
+        }
+        if (!inOut || !(minOut < C.DRAGON_OUT_SLOW + 0.02)) fails.add("退场应降到 " + C.DRAGON_OUT_SLOW + " 倍速，实际最低 " + minOut);
+        if (!(g.slowAfter > 0)) fails.add("变回小海星之后慢动作应再持续一小会儿");
+        if (!(g.dd.appear > 0)) fails.add("变回小海星时应有聚形弹出的动画");
+        double after = 0;
+        for (int i = 0; i < 120 * 2 && g.slowAfter > 0; i++) {
+            g.update(DT, 0);
+            g.nEvents = 0;
+            after += DT;
+        }
+        System.out.printf(Locale.ROOT, "化龙转场：聚气 %.2f 真实秒（%.2f 倍速），退场收势 %.2f 真实秒（最低 %.2f 倍速），收尾慢动作 %.2f 秒%n", introReal, minIntro, outReal, minOut, after);
+    }
+
     /** 弹簧 / 蹦床：起跳后做体操动作（翻腾整数圈、团身 -> 展开），落地收势 */
     static void trickTests(List<String> fails) {
         for (int kind = 1; kind <= 2; kind++) {
@@ -635,9 +691,12 @@ public final class Sim {
             }
             double maxTuck = 0, maxFlare = 0, maxRoll = 0, rollSum = 0, last = g.dd.roll;
             boolean ended = false;
+            double maxFlat = 0, maxYaw = 0;
             for (int i = 0; i < 120 * 3; i++) {
                 g.update(DT, 0);
                 g.nEvents = 0;
+                maxFlat = Math.max(maxFlat, g.dd.flat);
+                maxYaw = Math.max(maxYaw, g.dd.yaw);
                 maxTuck = Math.max(maxTuck, g.dd.tuck);
                 maxFlare = Math.max(maxFlare, g.dd.flare);
                 double dr = g.dd.roll - last;
@@ -652,10 +711,17 @@ public final class Sim {
             }
             double turns = Math.abs(rollSum) / (2 * Math.PI);
             if (kind == 1 && !(maxTuck > 0.8)) fails.add("弹簧的后空翻应有团身，最大 tuck=" + maxTuck);
-            if (kind == 2 && maxTuck > 0.2) fails.add("蹦床的侧翻身体应一直舒展、不团身，最大 tuck=" + maxTuck);
+            if (kind == 2 && maxTuck > 0.2) fails.add("蹦床的蝴蝶扭转身体应一直舒展、不团身，最大 tuck=" + maxTuck);
+            if (kind == 2) {
+                if (!(maxFlat > 0.95)) fails.add("蝴蝶扭转应横躺下来，最大 flat=" + maxFlat);
+                if (Math.abs(maxYaw / (2 * Math.PI) - C.TRICK_TURNS[1]) > 0.1) fails.add("蝴蝶扭转应绕竖直轴转满 " + C.TRICK_TURNS[1] + " 圈，实际 " + maxYaw / (2 * Math.PI));
+                if (g.dd.flat != 0 || g.dd.yaw != 0) fails.add("蝴蝶扭转结束后应站直：flat=" + g.dd.flat + " yaw=" + g.dd.yaw);
+                if (turns > 0.1) fails.add("蝴蝶扭转不该有翻筋斗式的整圈滚转，实际 " + turns + " 圈");
+            }
+            System.out.printf(Locale.ROOT, "体操动作 %d：flat 最大 %.2f，yaw 最大 %.2f 圈，roll 圈数 %.2f%n", kind, maxFlat, maxYaw / (2 * Math.PI), turns);
             if (!(maxFlare > 0.8)) fails.add("体操动作应有展开亮相，最大 flare=" + maxFlare);
             if (!ended) fails.add("体操动作应在空中结束");
-            if (Math.abs(turns - C.TRICK_TURNS[kind - 1]) > 0.35) fails.add("体操动作翻腾圈数应约 " + C.TRICK_TURNS[kind - 1] + "，实际 " + turns);
+            if (kind == 1 && Math.abs(turns - C.TRICK_TURNS[kind - 1]) > 0.35) fails.add("体操动作翻腾圈数应约 " + C.TRICK_TURNS[kind - 1] + "，实际 " + turns);
         }
     }
 

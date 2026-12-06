@@ -15,6 +15,7 @@ import android.graphics.RectF;
 import io.github.capsopasme.tuya.game.C;
 import io.github.capsopasme.tuya.game.Hero;
 import io.github.capsopasme.tuya.game.Rng;
+import io.github.capsopasme.tuya.game.Twist;
 
 /**
  * 主角“小海星”：绿色的肥肥海星，五条胖手臂，正面朝前，张嘴吐泡泡球。
@@ -28,7 +29,7 @@ public final class HeroArt {
     /** 把当前姿态换算成各部位的位置，画角色、画残影、3D 着色器共用 */
     public static final class Geom {
         public int st;
-        public float vy, L, sxB, syB, b2, bd, by, look, pose, shootK, aim;
+        public float vy, L, sxB, syB, b2, bd, by, look, pose, shootK, aim, fk = 1;
         public final float[] top = new float[2];
         public final float[][] sides = new float[2][2];
         public final float[][] legs = new float[2][2];
@@ -110,6 +111,11 @@ public final class HeroArt {
         // 体操动作：直体（tk < 0，双臂过头、双腿并拢）/ 团身（tk > 0，四肢收向身体、膝盖抱到胸前）/ 亮相（fl > 0，五肢向外舒展成“大”字）
         float tk = (float) d.tuck, fl = (float) d.flare;
         if (tk != 0 || fl != 0) acro(g, tk, fl, by, sxA, syB);
+        g.fk = 1;
+        if (d.flat > 0.001) {
+            twist(g, d, by, sxA);
+            look = lerp(look, (float) Math.sin(d.yaw) * 0.9f * d.flatDir, (float) d.flat);
+        }
         g.st = st;
         g.vy = vy;
         g.L = L;
@@ -122,6 +128,24 @@ public final class HeroArt {
         g.pose = pose;
         g.shootK = shootK;
         g.aim = aim;
+    }
+
+    private static final float[] TW = new float[3];
+    private static final float[] TW_LEN = {1.1f, 1.04f, 1.04f, 1.0f, 1.0f};
+
+    /** 蝴蝶扭转：五个肢尖从“站着的星形”过渡到“横躺在水平面里、绕竖直轴转着”的投影位置；转到背对镜头时脸藏起来（见 {@link Twist}） */
+    private static void twist(Geom g, Hero d, float by, float sxA) {
+        float k = (float) d.flat;
+        for (int i = 0; i < 5; i++) {
+            Twist.project(i, d.yaw, d.flatDir, TW);
+            float tx = TW[0] * ARM_LEN * TW_LEN[i] * sxA, ty = by + TW[1] * ARM_LEN * TW_LEN[i];
+            float[] o = i == 0 ? g.top : i < 3 ? g.sides[i - 1] : g.legs[i - 3];
+            o[0] = lerp(o[0], tx, k);
+            o[1] = lerp(o[1], ty, k);
+        }
+        float cs = (float) Math.cos(d.yaw);
+        float vis = clamp((cs + 0.2f) / 0.5f, 0, 1);
+        g.fk = lerp(1, vis, k);
     }
 
     /** 体操姿态：直接改写 geom 里五个肢尖的位置（2D / 3D / 残影共用），见 geom() 里的调用 */
@@ -212,7 +236,7 @@ public final class HeroArt {
     }
 
     // ---------- 残影：按静态姿态快照缓存 Path + Matrix，存活的几十帧内直接命中 Skia GPU 路径缓存 ----------
-    private static final int GHOST_CACHE = 16;
+    private static final int GHOST_CACHE = 32;
     private final Hero[] gcHero = new Hero[GHOST_CACHE];
     private final double[] gcT = new double[GHOST_CACHE], gcX = new double[GHOST_CACHE], gcY = new double[GHOST_CACHE];
     private final double[] gcLean = new double[GHOST_CACHE], gcRoll = new double[GHOST_CACHE];
@@ -220,7 +244,10 @@ public final class HeroArt {
     private final Matrix[] gcMat = new Matrix[GHOST_CACHE];
     private int gcNext;
 
-    void ghost(Hero d, float x, float y, float alpha, int col) {
+    /**
+     * 残影。style 0 = 普通的一层淡色剪影；style 1 = “定格”：半透明的填充 + 一圈亮边（蝴蝶扭转里每隔一小段留下的一帧频闪定格）
+     */
+    void ghost(Hero d, float x, float y, float alpha, int col, int style) {
         if (d.state == Hero.DRAGON) return;
         int slot = -1;
         for (int i = 0; i < GHOST_CACHE; i++) {
@@ -252,7 +279,13 @@ public final class HeroArt {
         c.translate(x, y);
         c.scale(HS, HS);
         c.concat(gcMat[slot]);
-        p.fill(gcPath[slot], Pen.rgba(col, alpha));
+        if (style == 1) {
+            p.fill(gcPath[slot], Pen.rgba(col, alpha * 0.45f));
+            p.stroke(gcPath[slot], Pen.rgba(0xffffff, Math.min(1, alpha * 1.5f)), 1.5f);
+            p.stroke(gcPath[slot], Pen.rgba(col, Math.min(1, alpha * 1.2f)), 3.2f);
+        } else {
+            p.fill(gcPath[slot], Pen.rgba(col, alpha));
+        }
         c.restore();
     }
 
@@ -576,7 +609,8 @@ public final class HeroArt {
         // 肚皮：挂在第二层弹簧上，比身体晃得更晚、更大
         p.ovalFill(0, by + 8 * syB + b2 * 6, 10.5f * sxB * (1 + b2 * 0.28f), Math.max(3, 7 * syB * (1 - b2 * 0.22f)), 0xccf0ffd2);
 
-        // 脸：随朝向做视差
+        // 脸：随朝向做视差（蝴蝶扭转背对镜头的时候不画）
+        if (g.fk <= 0.05f) return;
         float f = 3.4f * look;
         float re = clamp(5.8f + (sxB - 1) * 1.2f, 5, 7);
         float px = look * 1.6f, py = pose * 1.2f;
@@ -640,6 +674,56 @@ public final class HeroArt {
         Grad.place(possHalo, 0, g.by, r, r);
         p.circleShader(0, g.by, r, possHalo, 1);
         p.ga = ga0;
+    }
+
+    // ---------- 化龙·聚气：被火烧得发烫 ----------
+    private RadialGradient heatHalo, heatTint;
+
+    /** 身后的一团热浪：橙红的光晕随心跳鼓起来 */
+    void heatBack(Hero d, Geom g, float pu) {
+        if (heatHalo == null) heatHalo = Grad.radial(0, 0, 1, new int[]{0xddffa640, 0x88ff5a1e, 0x28e02a10, 0x00e02a10}, new float[]{0.2f, 0.5f, 0.82f, 1});
+        float beat = Math.max(0, (float) Math.sin(pu * 3 * TAU));
+        float r = (30 + 52 * pu + 10 * beat * beat) * (0.92f + 0.08f * Bolt.hash((float) Math.floor(d.t * 40), 3.3f));
+        float ga0 = p.ga;
+        p.ga = ga0 * Math.min(1, 0.3f + pu * 1.2f);
+        Grad.place(heatHalo, 0, g.by, r, r);
+        p.circleShader(0, g.by, r, heatHalo, 1);
+        p.ga = ga0;
+    }
+
+    /** 身体被烧红：从心口往外一圈圈烧成橙红，熔金的裂纹顺着手臂爬到指尖，临近爆发时整个烧到发白 */
+    void heatFront(Hero d, Geom g, float pu) {
+        Canvas c = p.c;
+        float by = g.by;
+        float flick = 0.7f + 0.3f * Bolt.hash((float) Math.floor(d.t * 30), 9.1f);
+        if (heatTint == null) heatTint = Grad.radial(0, 0, 1, new int[]{0xf0fff4c8, 0xe6ffa83a, 0xb8ff4a1a, 0x00ff4a1a}, new float[]{0, 0.4f, 0.8f, 1});
+        float spread = clamp((pu - 0.05f) / 0.8f, 0, 1);
+        float R = 6 + 48 * (1 - (1 - spread) * (1 - spread));
+        starPath(possClip, g, 0.8f, 7);
+        c.save();
+        c.clipPath(possClip);
+        Grad.place(heatTint, 0, by, R, R);
+        p.circleShader(0, by, R * 1.05f, heatTint, Math.min(1, 0.3f + 0.8f * spread));
+        // 熔金的裂纹：从心口顺着手臂爬到指尖
+        for (int i = 0; i < 5; i++) {
+            float tx = i == 0 ? g.top[0] : i < 3 ? g.sides[i - 1][0] : g.legs[i - 3][0];
+            float ty = i == 0 ? g.top[1] : i < 3 ? g.sides[i - 1][1] : g.legs[i - 3][1];
+            float prog = clamp((pu - 0.1f - 0.04f * i) / 0.55f, 0, 1);
+            if (prog <= 0) continue;
+            possPath.rewind();
+            vein(possPath, 0, by, tx * 0.96f, by + (ty - by) * 0.96f, i * 3.7f + 1, prog);
+            p.stroke(possPath, Pen.rgba(0xff5a14, 0.5f), 5f);
+            p.stroke(possPath, Pen.rgba(0xffc23a, 0.6f + 0.4f * flick), 2.2f);
+            p.stroke(possPath, Pen.rgba(0xfff6d0, 0.7f + 0.3f * flick), 0.9f);
+        }
+        // 临近爆发：整个身子烧到发白
+        p.fill(possClip, Pen.rgba(0xff6a1e, 0.62f * spread));
+        float white = clamp((pu - 0.78f) / 0.22f, 0, 1);
+        if (white > 0) p.fill(possClip, Pen.rgba(0xfff2c8, 0.7f * white * white));
+        c.restore();
+        // 心口：一点白热的光
+        float hb = clamp(pu / 0.25f, 0, 1);
+        if (hb > 0) p.circle(0, by, 3 + 4 * hb, Pen.rgba(0xfff6d0, 0.5f + 0.5f * flick));
     }
 
     /** 一条“血管”：(x0, y0) → (x1, y1) 的歪歪扭扭的折线，只画到 prog（0..1）；形状只由 seed 决定 */
@@ -749,11 +833,12 @@ public final class HeroArt {
         Canvas c = p.c;
         int st = d.state;
         if (st == Hero.DRAGON) {
-            dragon.draw(d, x, y);
-            return;
+            dragon.draw(d, x, y); // 聚气阶段这是背后显形的龙影；破身而出之后就是龙本身
+            if (d.stateT >= C.DRAGON_BURST) return;
         }
-        // 披甲聚气 = 入魔：暗红能量从心口爬满全身（pu 0..1），身体越抖越凶
-        float pu = st == Hero.BLOOD && d.appear <= 0 ? clamp((float) (d.stateT / C.BLOOD_BURST), 0, 1) : -1;
+        // 披甲聚气 = 入魔：暗红能量从心口爬满全身（pu 0..1），身体越抖越凶；化龙聚气 = 被火烧得发烫（同样的 0..1）
+        float pu = st == Hero.BLOOD && d.appear <= 0 ? clamp((float) (d.stateT / C.BLOOD_BURST), 0, 1)
+                : st == Hero.DRAGON ? clamp((float) (d.stateT / C.DRAGON_BURST), 0, 1) : -1;
         c.save();
         c.translate(x, y);
         c.scale(HS, HS);
@@ -766,9 +851,9 @@ public final class HeroArt {
         if (d.appear > 0) {
             // 血遁散去：小海星从暗红粉末里聚形，弹性地“蹦”回正常大小
             pop = Math.max(0.05f, popBack(clamp(1 - (float) d.appear / 0.5f, 0, 1)));
-        } else if (st == Hero.BLOOD) {
-            // 披甲聚气：三记越来越急的心跳，整个身体跟着鼓一下
-            float u = clamp((float) (d.stateT / C.BLOOD_BURST), 0, 1);
+        } else if (st == Hero.BLOOD || st == Hero.DRAGON) {
+            // 聚气：三记越来越急的心跳，整个身体跟着鼓一下
+            float u = pu;
             float b = Math.max(0, (float) Math.sin(u * 3 * Art.TAU));
             pop = 1 + 0.12f * b * b * (0.5f + 0.5f * u);
         }
@@ -803,7 +888,10 @@ public final class HeroArt {
 
         if (Hero.winged(st)) wings(d, g, st == Hero.DARKWINGS);
         if (st == Hero.OCTOPUS) octopusBack(d, g);
-        if (pu >= 0) possessBack(d, g, pu);
+        if (pu >= 0) {
+            if (st == Hero.DRAGON) heatBack(d, g, pu);
+            else possessBack(d, g, pu);
+        }
         if (d.shield > 0 && st == Hero.NORMAL) shield(d, g);
 
         if (use3d && h3 != null && h3.ok()) {
@@ -825,7 +913,10 @@ public final class HeroArt {
         }
         if (st == Hero.DARKWINGS) darkFront(d, g);
         if (st == Hero.OCTOPUS) octopusFront(d, g);
-        if (pu >= 0) possessFront(d, g, pu);
+        if (pu >= 0) {
+            if (st == Hero.DRAGON) heatFront(d, g, pu);
+            else possessFront(d, g, pu);
+        }
 
         // 喷气背包：两个油罐绑在肚子两侧，火焰朝下喷
         if (st == Hero.JETPACK) {

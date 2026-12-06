@@ -53,7 +53,19 @@ public final class C {
     public static final double CLOAK_SHIELD_T = 2.0;
     public static final double DRAGON_V = 2350; // 变身飞龙：新的终极道具，比紫黑飞翼再快两成多、飞得久得多（约 8000 分）
     public static final double DRAGON_T = 7.7;
-    public static final double DRAGON_HOVER = 0.28; // 变身后先悬停一下（巨龙从火里钻出来），再冲出去
+    // 化龙转场（和血铠一样的“子弹时间”）：拿到药剂后 DRAGON_BURST 秒（游戏时间）是“聚气”——药瓶碎开、火焰被吸进身体、
+    // 小海星被烧得发烫，背后一道龙影越来越清晰、翅膀一点点展开；世界按 DRAGON_SLOW 倍速走（真实约 1 秒）。
+    // 到点龙破身而出（龙吼 + 火环），DRAGON_RELEASE 秒里时间从慢动作渐渐恢复，然后冲出去
+    public static final double DRAGON_SLOW = 0.3;
+    public static final double DRAGON_BURST = 0.3;
+    public static final double DRAGON_INTRO_REAL = DRAGON_BURST / DRAGON_SLOW; // 聚气阶段的真实秒数（震动 / 音效按它对齐）
+    public static final double DRAGON_RELEASE = 0.4;
+    public static final double DRAGON_HOVER = DRAGON_BURST + 0.2; // 破身而出之后再悬停一小会儿，再冲出去
+    // 退场：飞行最后 DRAGON_OUT_T 秒（游戏时间）时间和速度一起降下来——翅膀拍得越来越慢、龙息熄灭、龙身一边冷却一边散成火星，
+    // 最后一刻火星聚回小海星；结束后慢动作再持续 DRAGON_OUT_AFTER 真实秒
+    public static final double DRAGON_OUT_SLOW = 0.3;
+    public static final double DRAGON_OUT_T = 0.75;
+    public static final double DRAGON_OUT_AFTER = 0.7;
     public static final double DRAGON_VX = 1.5;
     public static final double DRAGON_SHIELD_T = 2.4; // 变回小海星后的火焰护盾
     public static final double DRAGON_BREATH_CD = 0.11; // 龙息火球的间隔

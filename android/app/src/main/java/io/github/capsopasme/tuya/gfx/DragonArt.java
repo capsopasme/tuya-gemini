@@ -66,7 +66,7 @@ final class DragonArt {
     // 翅膀每帧按拍动相位重建（复用同一批 Path，不分配对象）；左右翅膀同姿态镜像，所以一帧只建一次
     private final Path wMem = new Path(), wEdge = new Path(), wVein = new Path(), wArm = new Path(), wFinger = new Path(), wClaw = new Path(), wElbow = new Path(), wFold = new Path();
     private final float[] wj = new float[DragonWing.O_N], wt = new float[DragonWing.O_N];
-    private float wLit, wPower, phNow;
+    private float wLit, wPower, phNow, wingOpen = 1, cool;
     private static Path headSubHorns, headMainHorns, headHornRidges, headFrills, headSkull, headScales, headEyeTrails, headBrows, headStar, headFangs;
 
     private static void initPaths() {
@@ -249,7 +249,33 @@ final class DragonArt {
         float bank = clamp((float) d.vx / 450f, -1, 1);
         float roar = roar(st, left);
         // 变身：从一团火里“蹦”出来（先放大过头再回弹）
-        float k = st < 0.34f ? Math.max(0.05f, easeOutBack(st / 0.34f)) : 1;
+        float burst = (float) C.DRAGON_BURST;
+        float alphaK = 1, open = 1, k;
+        if (st < burst) {
+            // 聚气：龙影在小海星背后慢慢显形——半透明、由小变大，翅膀一点点向两侧展开
+            float u = st / burst, e = u * u * (3 - 2 * u);
+            open = e;
+            float q = clamp((u - 0.05f) / 0.95f, 0, 1);
+            alphaK = 0.95f * q * (2 - q);
+            k = lerp(0.4f, 0.94f, e);
+        } else {
+            // 破身而出：从火里“蹦”出来（先放大过头再回弹）
+            float ps = st - burst;
+            k = ps < 0.34f ? Math.max(0.05f, easeOutBack(ps / 0.34f)) : 1;
+        }
+        // 退场：翅膀越拍越慢，龙身一边冷却一边缩小、淡出（散成的火星由 Game 里的特效接住）
+        float ex = clamp(1 - left / (float) C.DRAGON_OUT_T, 0, 1);
+        if (ex > 0) {
+            float s2 = clamp((ex - 0.45f) / 0.55f, 0, 1);
+            s2 = s2 * s2 * (3 - 2 * s2);
+            alphaK *= 1 - s2;
+            k *= 1 - 0.3f * s2;
+        }
+        if (alphaK <= 0.01f) return;
+        wingOpen = 0.1f + 0.9f * open;
+        // 退场的冷却：熔岩的红光一点点暗下去，龙身变回冷却的黑曜石色
+        float cl = clamp((ex - 0.08f) / 0.55f, 0, 1);
+        cool = cl * cl * (3 - 2 * cl);
 
         // 脊椎：每一节在上一节下面，左右做行波摆动，越往尾巴摆得越大；左右飞时身子甩向另一边
         float wave = left < 1 ? lerp(4.5f, 7, clamp(left, 0, 1)) : 7;
@@ -269,6 +295,7 @@ final class DragonArt {
         c.translate(x, y + bob);
         if (k != 1) c.scale(k, k, 0, -30);
         float ga0 = p.ga;
+        p.ga = ga0 * alphaK;
 
         // ---- 投影：龙飞得很高，影子又大又淡，偏向右下（光从左上来）。翅膀、身子各按同样的姿态压一遍 ----
         c.save();
@@ -301,6 +328,7 @@ final class DragonArt {
         band(1.0f, -0.05f, OBS2);
         band(0.52f, -0.26f, OBS3);
         band(0.17f, -0.34f, 0xd8ffb050);
+        if (cool > 0.01f) p.fill(body, Pen.rgba(0x2a0408, 0.5f * cool));
         seams(t);
         // 心口的一团热：胸前（肩下面）有一颗跳动的熔岩核心，光透过鳞缝
         if (heartGlow == null) heartGlow = Grad.radial(0, 0, 1, new int[]{0xccffa040, 0x66ff5a1a, 0x00ff5a1a}, new float[]{0, 0.45f, 1});
@@ -371,9 +399,10 @@ final class DragonArt {
             sp.lineTo(cx + r * 0.72f, cy - r * 0.22f);
         }
         float a0 = 0.45f + 0.55f * (float) Math.sin(t * 7), a1 = 0.45f + 0.55f * (float) Math.sin(t * 7 - 2.1f), a2 = 0.45f + 0.55f * (float) Math.sin(t * 7 - 4.2f);
-        a0 = clamp(a0, 0.18f, 1);
-        a1 = clamp(a1, 0.18f, 1);
-        a2 = clamp(a2, 0.18f, 1);
+        float cf = 1 - 0.85f * cool;
+        a0 = clamp(a0, 0.18f, 1) * cf;
+        a1 = clamp(a1, 0.18f, 1) * cf;
+        a2 = clamp(a2, 0.18f, 1) * cf;
         p.stroke(seamA, Pen.rgba(0xff5a14, 0.5f * a0), 3.6f);
         p.stroke(seamB, Pen.rgba(0xff5a14, 0.5f * a1), 3.6f);
         p.stroke(seamC, Pen.rgba(0xff5a14, 0.5f * a2), 3.6f);
@@ -521,7 +550,7 @@ final class DragonArt {
         float[] j = wj;
         c.save();
         c.translate(x, y);
-        c.scale(s * WING_K, WING_K);
+        c.scale(s * WING_K * wingOpen, WING_K);
         if (shadow) {
             p.fill(wMem, 0x2e000000);
             c.restore();
@@ -552,6 +581,7 @@ final class DragonArt {
         // 翅缘外一圈辉光，翼膜本体，再叠两块更暗的折面
         p.stroke(wMem, Pen.rgba(0xff7a1a, 0.34f * lit), 6.5f);
         p.fillShader(wMem, membrane, lit);
+        if (cool > 0.01f) p.fill(wMem, Pen.rgba(0x2a0408, 0.55f * cool));
         p.fill(wFold, 0x3a50000a);
         p.stroke(wMem, INK, 2.5f);
         // 熔岩筋络：外圈光晕 + 亮芯（金黄）

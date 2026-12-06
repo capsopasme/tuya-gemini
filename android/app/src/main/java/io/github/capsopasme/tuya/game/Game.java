@@ -44,6 +44,8 @@ public final class Game {
     public double shake, flash;
     public int flashCol = 0xffffff;
     double ghostT, ghostCd, trailT, whirT, octoU;
+    /** 残影的间隔（蝴蝶扭转的后半段会缩短，让残影越来越密） */
+    double ghostGap = 0.034;
     public double startY, topY;
     double lastHazardY, lastX;
     public final Hero dd = new Hero();
@@ -59,7 +61,9 @@ public final class Game {
     public double doomLeftT, doomT = 99;
     double breathCd, roarCd, zapCd, stopCd, novaT, smashCd, outT;
     /** 血遁转场：当前的时间流速（1 = 正常，< 1 = 慢动作）；slowAfter = 散去后还剩多少真实秒的慢动作；bloodOut = 散去转场已开始 */
-    public double timeScale = 1, slowAfter;
+    public double timeScale = 1, slowAfter, slowAfterT = C.BLOOD_OUT_AFTER;
+    /** 化龙转场：破身而出已放过 / 退场收势已开始 */
+    boolean dragonPopped, dragonOut;
     public boolean bloodOut;
     /** 上一个物理步实际用的 dt（已乘时间流速）：画面上跟着游戏时间走的东西（彗星插值、镜头速度）用它 */
     public double lastDt = 1.0 / 120;
@@ -139,7 +143,9 @@ public final class Game {
         flash = 0;
         flashCol = 0xffffff;
         ghostT = ghostCd = trailT = whirT = 0;
+        ghostGap = 0.034;
         trickRoll = trickPose = 0;
+        twLate = twTipCd = 0;
         trickDir = 1;
         blinkY0 = blinkDist = blinkGhostY = 0;
         lives = 0;
@@ -157,6 +163,7 @@ public final class Game {
         hitStop = stopCd = novaT = smashCd = outT = 0;
         timeScale = 1;
         slowAfter = 0;
+        dragonPopped = dragonOut = false;
         bloodOut = false;
         dustN = ashN = 0;
         boltT = ashT = 0;
@@ -535,15 +542,19 @@ public final class Game {
         double s = 1;
         Hero d = dd;
         if (phase == PLAY) {
-            if (d.state == BLOOD) {
-                double st = d.stateT, left = C.BLOOD_T - st;
-                if (st < C.BLOOD_BURST) s = C.BLOOD_SLOW;
-                else if (st < C.BLOOD_BURST + C.BLOOD_RELEASE) s = lerp(C.BLOOD_SLOW, 1, smooth((st - C.BLOOD_BURST) / C.BLOOD_RELEASE));
-                if (left < C.BLOOD_OUT_T) s = Math.min(s, lerp(1, C.BLOOD_OUT_SLOW, smooth(1 - left / C.BLOOD_OUT_T)));
+            boolean bl = d.state == BLOOD;
+            if (bl || d.state == DRAGON) {
+                // 血铠和飞龙共用同一套“子弹时间”：聚气慢放 -> 爆发后渐渐恢复；飞行最后一段速度和时间一起降下来
+                double st = d.stateT, left = (bl ? C.BLOOD_T : C.DRAGON_T) - st;
+                double burst = bl ? C.BLOOD_BURST : C.DRAGON_BURST, rel = bl ? C.BLOOD_RELEASE : C.DRAGON_RELEASE, slow = bl ? C.BLOOD_SLOW : C.DRAGON_SLOW;
+                double outT = bl ? C.BLOOD_OUT_T : C.DRAGON_OUT_T, outSlow = bl ? C.BLOOD_OUT_SLOW : C.DRAGON_OUT_SLOW;
+                if (st < burst) s = slow;
+                else if (st < burst + rel) s = lerp(slow, 1, smooth((st - burst) / rel));
+                if (left < outT) s = Math.min(s, lerp(1, outSlow, smooth(1 - left / outT)));
             }
             if (slowAfter > 0) {
                 slowAfter = Math.max(0, slowAfter - realDt);
-                double u = slowAfter / C.BLOOD_OUT_AFTER;
+                double u = slowAfter / slowAfterT;
                 s = Math.min(s, lerp(1, C.BLOOD_OUT_SLOW, u * u));
             }
         } else slowAfter = 0;
@@ -654,13 +665,15 @@ public final class Game {
             double ramp = blood ? C.BLOOD_RAMP : wings || dragon || cloak ? 1 : octo ? 0.8 : 0.7; // 最后这段时间慢慢减速
             double left = T - d.stateT;
             double tv = -(left > ramp ? V : lerp(250, V, Math.max(0, left) / ramp));
-            if (dragon && d.stateT < C.DRAGON_HOVER) tv = -160;
+            if (dragon && d.stateT < C.DRAGON_BURST) tv = -14; // 聚气：定住（只留一丝悬浮）
+            else if (dragon && d.stateT < C.DRAGON_HOVER) tv = -160;
             if (blood && d.stateT < C.BLOOD_BURST) tv = -14; // 定住（只留一丝悬浮）
             else if (blood && d.stateT < C.BLOOD_HOVER) tv = -160;
             double acc = dragon ? 5600 : blood ? 6000 : cloak ? 5200 : dark ? 4600 : wings ? 3600 : octo ? 3400 : 2600;
             d.vy += clamp(tv - d.vy, -acc * dt, acc * dt);
             d.y += d.vy * dt;
             whirT -= dt;
+            if (dragon && d.stateT < C.DRAGON_BURST) whirT = 0.3; // 聚气阶段没有扇翅声
             if (whirT <= 0) {
                 whirT = dragon ? 0.26 : blood ? 0.3 : cloak ? 0.34 : dark ? 0.17 : wings ? 0.2 : octo ? 0.22 : 0.16;
                 sfx(prop ? Snd.PROP : dragon ? Snd.DRAGONFLAP : blood ? Snd.THUNDER : cloak ? Snd.WHOOSH : dark ? Snd.DARKFLAP : wings ? Snd.FLAP
@@ -668,7 +681,24 @@ public final class Game {
             }
             if (wings || octo) ghostT = Math.max(ghostT, 0.05);
             if (wings || dragon || cloak || octo || blood) smash();
-            if (dragon) dragonBreath(dt, left);
+            if (dragon) {
+                if (!dragonPopped) dragonChargeStep(dt);
+                if (!dragonPopped && d.stateT >= C.DRAGON_BURST) {
+                    // 龙破身而出：龙吼 + 火环，屏幕里的怪物全部震碎
+                    dragonPopped = true;
+                    dragonBurstFx(d.x, d.y - CENTER);
+                    sfx(Snd.DRAGON);
+                }
+                if (dragonPopped) dragonBreath(dt, left);
+                if (!dragonOut && left <= C.DRAGON_OUT_T) {
+                    // 退场收势：慢动作里翅膀越拍越慢、龙息熄灭，龙身一边冷却一边散成火星
+                    dragonOut = true;
+                    outT = 0;
+                    dragonOutFx();
+                    sfx(Snd.DRAGON_OUT);
+                }
+                if (dragonOut && left > 0) dragonOutStep(dt, left);
+            }
             if (blood) {
                 if (!bloodOut && left <= C.BLOOD_OUT_T) {
                     bloodOut = true;
@@ -693,6 +723,8 @@ public final class Game {
                     d.shieldKind = SHIELD_FIRE;
                     bounce(C.JUMP_V * 1.3, 2);
                     dragonEndFx();
+                    slowAfter = slowAfterT = C.DRAGON_OUT_AFTER;
+                    d.appear = 0.5;
                     sfx(Snd.BOOM);
                 } else if (blood) {
                     // 血遁散去：最后一记雷爆把屏幕里的怪物和黑洞全部劈碎，留下一段血色护盾
@@ -700,7 +732,7 @@ public final class Game {
                     d.shieldKind = SHIELD_BLOOD;
                     bounce(C.JUMP_V * 1.3, 2);
                     bloodEndFx();
-                    slowAfter = C.BLOOD_OUT_AFTER;
+                    slowAfter = slowAfterT = C.BLOOD_OUT_AFTER;
                     d.appear = 0.5;
                     sfx(Snd.BLOOD_END);
                 } else if (cloak) {
@@ -1037,6 +1069,24 @@ public final class Game {
         f.col = dd.state == DARKWINGS ? 0xa46bff : dd.state == WINGS ? 0xffe07a : dd.state == OCTOPUS ? OCTO_GLOW[dd.octoTier]
                 : dd.state == BLINK ? 0x7df9ff : dd.trick == TRICK_TRAMP ? 0xff9ab8 : dd.trick == TRICK_SPRING ? 0xffd93b : 0xb6f783;
         f.life = dd.state == DARKWINGS ? 0.26 : 0.3;
+        if (dd.trick == TRICK_TRAMP && dd.flat > 0.3) {
+            // 蝴蝶扭转：残影随转角换色（粉 -> 橙 -> 金 -> 青 -> 紫 -> 白，转一圈走一遍），后半段越留越久、越来越亮
+            f.col = twistCol(dd.yaw, 0);
+            f.life = 0.3 + 0.2 * twLate;
+            f.r = 0.9 + 0.8 * twLate;
+        }
+        addFx(f);
+    }
+
+    /** 蝴蝶扭转的一帧“定格”：留在原地、亮边描出剪影，像频闪连拍 */
+    void twistStamp(int idx) {
+        Fx f = newFx(Fx.GHOST);
+        f.d.copyFrom(dd);
+        f.x = dd.x;
+        f.y = dd.y;
+        f.n = 1;
+        f.col = twistCol(dd.yaw, idx * 2);
+        f.life = 0.85;
         addFx(f);
     }
 
@@ -1133,7 +1183,7 @@ public final class Game {
     /** 道具被用上的那一瞬间：弹簧 / 蹦床在脚下 (x, y) 炸开；螺旋桨帽 / 喷气背包 / 飞翼在身上炸开 */
     void itemFx(int type, double x, double y) {
         if (type == I_DRAGON) {
-            dragonStartFx(x, y);
+            dragonChargeFx(x, y);
             return;
         }
         if (type == I_BLOOD) {
@@ -1454,7 +1504,7 @@ public final class Game {
             ghostT -= dt;
             ghostCd -= dt;
             if (ghostCd <= 0) {
-                ghostCd = 0.034;
+                ghostCd = ghostGap;
                 addGhost();
             }
         }
@@ -1683,20 +1733,77 @@ public final class Game {
     }
 
     /** 喝下药剂：瓶子炸碎 -> 一圈火焰被吸进来 -> 0.2 秒后巨龙破火而出，龙吼震碎全屏怪物 */
-    void dragonStartFx(double x, double y) {
-        double D = 0.2;
-        // 玻璃碎片 + 药水溅开
-        burst(x, y, 12, 0, 0, TAU, 160, 420, 700, 1.2, 3, 5, 0.5, 0.8, 8, SH_SHARD, FXC13);
-        burst(x, y, 10, 0, 0, TAU, 120, 300, 500, 1.6, 3, 5, 0.3, 0.5, 8, SH_FIRE, FIRE_COLS);
-        // 火焰被“吸”进来
-        for (int i = 0; i < 24; i++) {
-            double a = ((double) i / 24) * TAU + rnd() * 0.2;
-            double r = 110 + rnd() * 40;
-            part(i % 3 == 0 ? Fx.S_STAR : Fx.S_FIRE, x + Math.cos(a) * r, y + Math.sin(a) * r, (-Math.cos(a) * r) / D,
-                    (-Math.sin(a) * r) / D, 0, 0, 3 + rnd() * 2.5, 8, FIRE_COLS[i % 4], D);
+    /**
+     * 化龙·聚气（慢动作约 1 真实秒）：药瓶在身上碎开（碎片和药水在慢放里缓缓飞散），四面八方的火焰先后不一地被吸进身体，
+     * 身子越烧越烫、三记越来越急的心跳光；背后的龙影由画面那边逐渐显形。到点由 dragonBurstFx 接上“破身而出”。
+     */
+    void dragonChargeFx(double x, double y) {
+        double D = C.DRAGON_BURST;
+        burst(x, y, 12, 0, 0, TAU, 90, 260, 300, 1.4, 3, 5, 0.9, 1.3, 8, SH_SHARD, FXC13);
+        burst(x, y, 10, 0, 0, TAU, 70, 190, 240, 1.8, 3, 5, 0.6, 0.9, 8, SH_FIRE, FIRE_COLS);
+        for (int i = 0; i < 30; i++) {
+            double a = ((double) i / 30) * TAU + rnd() * 0.25;
+            double r = 90 + rnd() * 90;
+            double life = D * (0.4 + 0.5 * rnd());
+            Fx f = newFx(Fx.PART);
+            f.shape = i % 3 == 0 ? Fx.S_STAR : Fx.S_FIRE;
+            f.x = x + Math.cos(a) * r;
+            f.y = y + Math.sin(a) * r;
+            f.vx = (-Math.cos(a) * r) / life;
+            f.vy = (-Math.sin(a) * r) / life;
+            f.r = 3 + rnd() * 2.6;
+            f.rot = rnd() * TAU;
+            f.vr = 8;
+            f.col = FIRE_COLS[i % 4];
+            f.delay = rnd() * (D - life);
+            f.life = life;
+            addFx(f);
         }
-        glow(x, y, 70, 0xff3a10, D + 0.05, 0);
-        spiral(x, y, 6, 150, 4, rnd() * TAU, -7, 0xff5a1e, D + 0.1, 0);
+        glow(x, y, 80, 0xff3a10, D + 0.05, 0);
+        // 火焰漩涡（和血铠的水墨漩涡同一套前后两层的画法，只是配色换成暗红 -> 橙 -> 金 -> 白热）
+        for (int pass = 0; pass < 2; pass++) {
+            Fx v = newFx(pass == 0 ? Fx.VORT : Fx.VORTF);
+            v.x = x;
+            v.y = y;
+            v.R = 96;
+            v.n = 5;
+            v.flat = 0.94;
+            v.col = 1; // 非 0 = 火焰配色
+            v.a0 = vortexPhase;
+            v.spin = 3.2;
+            v.life = D + 0.04;
+            addFx(v);
+        }
+        vortexPhase += 1.7;
+        // 三记心跳：每一下火光亮一圈，一次比一次亮
+        for (int i = 0; i < 3; i++) {
+            double at = D * (0.12 + 0.32 * i);
+            glow(x, y, 70 + 24 * i, i == 2 ? 0xffd04a : 0xff6a1e, 0.2, at);
+        }
+        flash = Math.max(flash, 0.12);
+        flashCol = 0xff6a1e;
+    }
+
+    /** 聚气期间不断有火星从四周被吸进来，越到后面越密（每隔一小会儿来一把） */
+    private void dragonChargeStep(double dt) {
+        outT -= dt;
+        if (outT > 0) return;
+        Hero d = dd;
+        double u = clamp(d.stateT / C.DRAGON_BURST, 0, 1);
+        outT = 0.05;
+        double x = d.x, y = d.y - CENTER;
+        int n = 1 + (int) (u * 3);
+        for (int i = 0; i < n; i++) {
+            double a = rnd() * TAU, r = 60 + rnd() * 70, life = 0.1 + rnd() * 0.06;
+            part(rnd() < 0.3 ? Fx.S_STAR : Fx.S_FIRE, x + Math.cos(a) * r, y + Math.sin(a) * r, -Math.cos(a) * r / life, -Math.sin(a) * r / life,
+                    0, 0, 2.4 + rnd() * 2, 8, FIRE_COLS[(int) (rnd() * 4)], life);
+        }
+        shake = Math.max(shake, 1.5 + 4 * u * u);
+    }
+
+    /** 化龙·破身而出（聚气结束那一刻）：火环一圈圈炸开、龙吼、屏幕里的怪物全部震碎 */
+    void dragonBurstFx(double x, double y) {
+        double D = 0.02;
         // 破火而出
         shockwave(x, y, 1100, 16, 0x5a0a10, 1, 0.7, D);
         shockwave(x, y, 950, 9, 0xff4a1e, 1, 0.62, D + 0.02);
@@ -1740,12 +1847,45 @@ public final class Game {
             f.life = f.max = 0.7 + rnd() * 0.3;
             fx.add(f);
         }
+        // 火星聚形：龙身散成的火星从四周聚回心口，小海星从里面“蹦”出来
+        for (int i = 0; i < 26; i++) {
+            double a = rnd() * TAU, r = 70 + rnd() * 90, life = 0.3 + rnd() * 0.12;
+            part(i % 4 == 0 ? Fx.S_STAR : Fx.S_FIRE, x + Math.cos(a) * r, y + Math.sin(a) * r, -Math.cos(a) * r / life, -Math.sin(a) * r / life,
+                    0, 0, 2.6 + rnd() * 2.4, 8, EMBER[(int) (rnd() * 4)], life);
+        }
         burst(x, y, 24, 0, 0, TAU, 200, 600, 400, 1.4, 4, 8, 0.6, 1.1, 20, SH_FD, FIRE_COLS);
         popText(x, y - 50, "龙吼!!", 34, 0xff5a1e, 0, 0.9);
         shake = Math.max(shake, 12);
         flash = Math.max(flash, 0.45);
         flashCol = 0xff8a3a;
         roarBlast(x, y);
+    }
+
+    /** 化龙·退场收势开始：几圈暗橙的火环往外慢慢扩开，龙息熄灭 */
+    void dragonOutFx() {
+        Hero d = dd;
+        double x = d.x, y = d.y - CENTER - 10;
+        shockwave(x, y, 420, 5, 0xff7a2a, 1, 0.45, 0);
+        shockwave(x, y, 260, 2.4, 0xffe36a, 1, 0.38, 0.07);
+        glow(x, y, 150, 0xff5a1e, 0.4, 0);
+    }
+
+    /** 退场收势期间每隔一小会儿：龙身上（脊背、翅膀）飘下火星和烧红的灰，越到后面越多——龙在一点点散掉 */
+    private void dragonOutStep(double dt, double left) {
+        outT -= dt;
+        if (outT > 0) return;
+        outT = 0.05;
+        Hero d = dd;
+        double k = 1 - left / C.DRAGON_OUT_T;
+        int n = 2 + (int) (k * 5);
+        for (int i = 0; i < n; i++) {
+            double wing = rnd() < 0.55 ? (rnd() < 0.5 ? -1 : 1) : 0;
+            double px = d.x + (wing != 0 ? wing * (30 + rnd() * 120) : (rnd() - 0.5) * 36);
+            double py = d.y + (wing != 0 ? -50 + rnd() * 80 : -100 + rnd() * 200);
+            part(rnd() < 0.2 ? Fx.S_STAR : rnd() < 0.5 ? Fx.S_FIRE : Fx.S_DOT, px, py, (rnd() - 0.5) * 70, d.vy * 0.4 + 30 + rnd() * 80, 160, 0.4,
+                    2 + rnd() * 2.4, (rnd() - 0.5) * 12, EMBER[(int) (rnd() * EMBER.length)], 0.5 + rnd() * 0.4);
+        }
+        glow(d.x, d.y - CENTER, 80 + 60 * k, 0xff5a1e, 0.14, 0);
     }
 
     /** 飞龙飞行中：自动朝前方（含屏幕外上方）的怪物 / 黑洞吐龙息火球，时不时一声龙吼的冲击环 */
@@ -1805,7 +1945,9 @@ public final class Game {
     /** 飞龙的持续特效：嘴里喷出的火舌、翅尖甩出的火星、尾巴拖着的火焰 */
     /** 咆哮的强度 0..1（画面里的龙嘴也按同一个公式张合，喷火 / 冲击波都和它对拍）：每个周期开头迅速到峰值再收回，最后一秒不再咆哮 */
     public static double dragonRoar(double st, double left) {
-        double ph = (st + C.DRAGON_ROAR_LEAD) % C.DRAGON_ROAR_T;
+        double s = st - C.DRAGON_BURST; // 破身而出的那一刻是第一次咆哮
+        if (s < -C.DRAGON_ROAR_LEAD) return 0;
+        double ph = (s + C.DRAGON_ROAR_LEAD) % C.DRAGON_ROAR_T;
         double r = ph < 0.18 ? ph / 0.18 : Math.exp(-(ph - 0.18) * 5.2);
         return r * clamp(left, 0, 1);
     }
@@ -2702,6 +2844,12 @@ public final class Game {
             cometN = 0;
             cometKind = type == I_BLOOD ? 1 : 0;
         }
+        if (type == I_DRAGON) {
+            dragonPopped = dragonOut = false;
+            slowAfter = 0;
+            outT = 0;
+            d.vy = clamp(d.vy * 0.4, -240, 60); // 聚气：冲劲卸掉大半，人几乎定在原地
+        }
         if (type == I_BLOOD) {
             combo = 0;
             novaT = 0;
@@ -2717,9 +2865,9 @@ public final class Game {
         whirT = 0.3;
         trailT = 0;
         breathCd = 0.12;
-        roarCd = C.DRAGON_ROAR_T - C.DRAGON_ROAR_LEAD;
+        roarCd = C.DRAGON_BURST + C.DRAGON_ROAR_T - C.DRAGON_ROAR_LEAD;
         itemFx(type, d.x, d.y - CENTER);
-        sfx(type == I_DRAGON ? Snd.DRAGON : type == I_BLOOD ? Snd.BLOOD : type == I_CLOAK ? Snd.CLOAK : type == I_DARK ? Snd.DARKWINGS : type == I_WINGS ? Snd.WINGS : Snd.PICKUP);
+        sfx(type == I_DRAGON ? Snd.DRAGON_CHARGE : type == I_BLOOD ? Snd.BLOOD : type == I_CLOAK ? Snd.CLOAK : type == I_DARK ? Snd.DARKWINGS : type == I_WINGS ? Snd.WINGS : Snd.PICKUP);
     }
 
     /** 生命果实 / 幸运果实：活着就能收，飞行中顺路也算（飞龙身体大，收得更宽） */
@@ -2770,6 +2918,80 @@ public final class Game {
         if (kind == TRICK_TRAMP) trickDir = d.vx > 25 ? 1 : d.vx < -25 ? -1 : d.facing;
         else trickDir = d.vx > 25 ? -1 : d.vx < -25 ? 1 : -d.facing;
         trickPose = -1;
+        twLate = twTipCd = 0;
+        twStamp = twRing = 0;
+    }
+
+    // ---------- 蝴蝶扭转的特效 ----------
+    private static final int[] TW_COL = {0xff6fb5, 0xff9a5c, 0xffe27a, 0x7df9ff, 0x9d8bff, 0xffffff};
+    private final float[] twTmp = new float[3];
+    private double twLate, twTipCd;
+    private int twStamp, twRing;
+    private double twPrevV;
+
+    /** 转角 -> 彩虹色：转一圈把 6 个颜色走一遍，off 是错开的色阶 */
+    static int twistCol(double yaw, int off) {
+        int i = (int) Math.floor(yaw / TAU * 6 + 0.5) + off;
+        return TW_COL[((i % 6) + 6) % 6];
+    }
+
+    /**
+     * 扭转过程中每步调用（v：0..1 的转角进度）。越到末段越炫：
+     * 残影越来越密、越留越久、随转角换色；肢尖拖出一道道彩色的光点螺旋；每隔一段留一帧亮边的“定格”（频闪连拍）；
+     * 身体周围扩开一圈圈压扁的水墨环，像旋翼划出来的圆盘。
+     */
+    private void twistFx(double dt, double v) {
+        Hero d = dd;
+        if (d.trickT - dt <= C.TRICK_STRETCH[1] + 1e-9) {
+            twStamp = twRing = 0;
+            twTipCd = 0;
+            twPrevV = 0;
+        }
+        twLate = smooth(clamp((v - 0.3) / 0.6, 0, 1));
+        ghostT = Math.max(ghostT, 0.06);
+        ghostGap = 0.032 - 0.018 * twLate;
+        double cx = d.x, cy = d.y - CENTER;
+        if (d.flat > 0.85 && fx.size() < 250) {
+            twTipCd -= dt;
+            if (twTipCd <= 0) {
+                twTipCd = 0.02 - 0.009 * twLate;
+                for (int i = 0; i < 3; i++) { // 头 + 两条手臂
+                    Twist.project(i, d.yaw, d.flatDir, twTmp);
+                    double x = cx + twTmp[0] * Twist.ARM * 1.06 * C.HS, y = cy + twTmp[1] * Twist.ARM * 1.06 * C.HS;
+                    double near = 1 + 0.35 * twTmp[2];
+                    part(rnd() < 0.18 ? Fx.S_STAR : Fx.S_DOT, x, y, (rnd() - 0.5) * 20, (rnd() - 0.5) * 20 + 10, 0, 2.2,
+                            (1.6 + 1.2 * twLate) * near, (rnd() - 0.5) * 6, twistCol(d.yaw, i * 2 + 1), 0.3 + 0.18 * twLate);
+                }
+            }
+        }
+        // 频闪定格：后半段 4 帧
+        if (twStamp < 4 && v >= 0.5 + 0.14 * twStamp) twistStamp(twStamp++);
+        // 旋翼圆盘：身体周围一圈圈压扁的环
+        if (twRing < 3 && v >= 0.25 + 0.27 * twRing) {
+            inkRing(cx, cy, 420 + 80 * twRing, 4 - twRing, twRing == 1 ? 0x7df9ff : 0xff7fb0, 0.16, 0.45, 0);
+            twRing++;
+        }
+        // 身后一团跟着转的彩光
+        if (twLate > 0.05 && (int) (d.trickT * 18) != (int) ((d.trickT - dt) * 18)) glow(cx, cy, 30 + 16 * twLate, twistCol(d.yaw, 3), 0.2, 0);
+        twPrevV = v;
+    }
+
+    /** 扭转收势：一圈金色的光环、几圈压扁的彩环、一把四散的彩色小星星 */
+    private void twistFinishFx() {
+        Hero d = dd;
+        double cx = d.x, cy = d.y - CENTER;
+        ring(cx, cy);
+        inkRing(cx, cy, 640, 5, 0xffd36e, 0.5, 0.55, 0);
+        inkRing(cx, cy, 520, 3, 0xff7fb0, 0.2, 0.5, 0.04);
+        inkRing(cx, cy, 420, 2.4, 0x7df9ff, 0.2, 0.46, 0.08);
+        glow(cx, cy, 90, 0xfff0aa, 0.3, 0);
+        if (fx.size() < 280) {
+            for (int i = 0; i < 16; i++) {
+                double a = i / 16.0 * TAU + rnd() * 0.3, sp = 150 + rnd() * 190;
+                part(i % 3 == 0 ? Fx.S_STAR : Fx.S_DOT, cx + Math.cos(a) * 28, cy + Math.sin(a) * 22, Math.cos(a) * sp, Math.sin(a) * sp * 0.8, 60, 2.4, 2.8 + rnd() * 2.4, (rnd() - 0.5) * 10, TW_COL[i % 6], 0.5 + rnd() * 0.3);
+            }
+        }
+        twLate = 0;
     }
 
     private static double ease2(double u) { // 缓入缓出，翻腾在中段最快、两头柔和
@@ -2781,6 +3003,11 @@ public final class Game {
         Hero d = dd;
         if (d.trick == TRICK_NONE || st != NORMAL) {
             d.trick = TRICK_NONE;
+            if (d.flat != 0) { // 被打断：横躺的身体很快站起来
+                d.flat *= 1 - ease(18, dt);
+                if (d.flat < 0.01) d.flat = d.yaw = 0;
+            }
+            ghostGap = 0.034;
             if (d.tuck != 0 || d.flare != 0) {
                 double k = ease(14, dt);
                 d.tuck += -d.tuck * k;
@@ -2795,6 +3022,7 @@ public final class Game {
         double t = d.trickT, t0 = C.TRICK_STRETCH[k], t1 = C.TRICK_OPEN[k], t2 = C.TRICK_END[k];
         double tuckT, flareT, pose;
         double roll = 0;
+        double twFlat = 0, twYaw = 0;
         if (t < t0) {
             // 挺身：手臂举过头顶、双腿并拢，身体拉成一支笔（tuck < 0 = 直体）
             tuckT = -1;
@@ -2803,12 +3031,16 @@ public final class Game {
         } else if (t < t1) {
             double u = (t - t0) / (t1 - t0);
             if (d.trick == TRICK_TRAMP) {
-                // 侧翻：身体始终舒展成星形，像一只展开的车轮在空中轻盈地滚一整圈。
-                // 转速几乎匀速、只在头尾柔和过渡（u - sin(2πu)/2π），手脚不抱团，所以看起来是飘着转，而不是猛地一翻
+                // 蝴蝶扭转（B-Twist）：像侧翻那样起跳，身体在空中横躺下来，头朝行进方向、双臂一前一后伸向纵深，
+                // 然后绕竖直轴一整圈地旋转（慢起、中段急转、慢收），最后站起来亮相。横躺 / 转角交给 Hero.flat / Hero.yaw，画面端按 3D 投影摆肢体
+                double v = clamp((u - 0.1) / 0.82, 0, 1);
                 tuckT = 0;
-                flareT = smooth(clamp(u / 0.16, 0, 1)) * 0.92;
+                flareT = 0;
                 pose = -0.55;
-                roll = (u - Math.sin(TAU * u) / TAU) * C.TRICK_TURNS[k] * TAU;
+                twFlat = smooth(clamp(u / 0.22, 0, 1)) * (1 - smooth(clamp((u - 0.84) / 0.16, 0, 1)));
+                twYaw = smooth(v) * C.TRICK_TURNS[k] * TAU;
+                roll = -0.22 * twFlat; // 机头略微上扬
+                twistFx(dt, v);
             } else {
                 // 团身翻腾：前 20% 迅速抱紧，后 25% 放开
                 tuckT = smooth(clamp(u / 0.2, 0, 1)) * (1 - smooth(clamp((u - 0.75) / 0.25, 0, 1)));
@@ -2823,12 +3055,19 @@ public final class Game {
             flareT = d.trick == TRICK_TRAMP ? 0.92 * (1 - smooth(clamp((u - 0.45) / 0.55, 0, 1)))
                     : smooth(clamp(u / 0.3, 0, 1)) * (1 - smooth(clamp((u - 0.7) / 0.3, 0, 1)));
             pose = -0.85;
-            roll = C.TRICK_TURNS[k] * TAU;
+            roll = d.trick == TRICK_TRAMP ? 0 : C.TRICK_TURNS[k] * TAU;
+            if (d.trick == TRICK_TRAMP) {
+                if (t - dt < t1) twistFinishFx(); // 转完站稳的一瞬间：一圈光环 + 星星炸开
+                ghostGap = 0.034;
+            }
             if (t >= t2) {
                 d.trick = TRICK_NONE;
                 d.flare = flareT;
             }
         }
+        d.flat = twFlat;
+        d.yaw = twYaw;
+        d.flatDir = (int) trickDir;
         double r = trickDir * roll;
         d.rollV = dt > 0 ? (r - trickRoll) / dt : 0;
         trickRoll = r;

@@ -193,6 +193,12 @@ final class InkArt {
         float rot = (float) f.a0 + (float) f.spin * t * (1 + 1.6f * u);
         if (fade <= 0.01f || s <= 0.02f) return;
         float Rs = R * s;
+        // 配色：墨（血铠）或火（化龙，f.col != 0）。火焰版没有黑墨，一层层是 暗红 -> 橙 -> 金 -> 白热
+        boolean fire = f.col != 0;
+        int w0 = fire ? 0x7a1400 : 0x16020a, w1 = fire ? 0xc0380a : 0x3a0610, w2 = fire ? 0xff6a1e : 0x6a0a16;
+        int a1c = fire ? 0xd0380a : 0x3a0610, a2c = fire ? 0xff5a14 : 0x2a0510, a3c = fire ? 0xff8a2a : 0x16020a;
+        int f1 = fire ? 0xff4a14 : 0x16020a, f2 = fire ? 0xff8a2a : 0x16020a, f3 = fire ? 0xffd04a : 0x16020a;
+        float aw = fire ? 1.35f : 1;
         Canvas c = p.c;
         c.save();
         c.translate(cx, cy);
@@ -203,26 +209,26 @@ final class InkArt {
             for (int k = 0; k < 3; k++) {
                 float a = rot * 0.5f + k * 2.1f, off = Rs * 0.3f;
                 float rr = Rs * (0.95f - 0.12f * k);
-                RadialGradient g = Grad.glow(k == 0 ? 0x16020a : k == 1 ? 0x3a0610 : 0x6a0a16);
+                RadialGradient g = Grad.glow(k == 0 ? w0 : k == 1 ? w1 : w2);
                 float gx = (float) Math.cos(a) * off, gy = (float) Math.sin(a) * off;
                 Grad.place(g, gx, gy, rr, rr);
-                p.circleShader(gx, gy, rr, g, (0.24f - 0.05f * k) * fade);
+                p.circleShader(gx, gy, rr, g, (0.24f - 0.05f * k) * aw * fade);
             }
             // ② 墨圈：两道宽而淡的水渍环，边缘一圈稍深（墨在纸上洇开的那条边）
             for (int k = 0; k < 2; k++) {
                 float rr = Rs * (0.62f + 0.3f * k);
-                p.ovalStroke(0, 0, rr, rr, Pen.rgba(0x16020a, 0.05f * fade), 18);
-                p.ovalStroke(0, 0, rr, rr, Pen.rgba(0x3a0610, 0.07f * fade), 8);
-                p.ovalStroke(0, 0, rr, rr, Pen.rgba(0x6a0a16, 0.13f * fade), 1.6f);
+                p.ovalStroke(0, 0, rr, rr, Pen.rgba(w0, 0.05f * aw * fade), 18);
+                p.ovalStroke(0, 0, rr, rr, Pen.rgba(w1, 0.07f * aw * fade), 8);
+                p.ovalStroke(0, 0, rr, rr, Pen.rgba(w2, 0.13f * aw * fade), 1.6f);
             }
             // ③ 宽而淡的螺旋笔触（淡墨，远景）
             L1.rewind();
             L2.rewind();
             L3.rewind();
             for (int k = 0; k < n; k++) arm(Rs * 0.2f, Rs * 1.02f, rot * 0.8f + k * TAU / n, 2.3f, Rs * 0.2f);
-            p.fill(L1, Pen.rgba(0x3a0610, 0.14f * fade));
-            p.fill(L2, Pen.rgba(0x2a0510, 0.16f * fade));
-            p.fill(L3, Pen.rgba(0x16020a, 0.2f * fade));
+            p.fill(L1, Pen.rgba(a1c, 0.14f * aw * fade));
+            p.fill(L2, Pen.rgba(a2c, 0.16f * aw * fade));
+            p.fill(L3, Pen.rgba(a3c, 0.2f * aw * fade));
         } else {
             // ④ 近景：窄而浓的螺旋笔触，转向和远景错开，三层叠出浓淡
             L1.rewind();
@@ -243,23 +249,23 @@ final class InkArt {
                     }
                 }
             }
-            p.fill(L1, Pen.rgba(0x16020a, 0.3f * fade));
-            p.fill(L2, Pen.rgba(0x16020a, 0.4f * fade));
-            p.fill(L3, Pen.rgba(0x16020a, 0.62f * fade));
-            p.stroke(DRY, Pen.rgba(0x16020a, 0.55f * fade), 1.1f);
+            p.fill(L1, Pen.rgba(f1, 0.3f * aw * fade));
+            p.fill(L2, Pen.rgba(f2, 0.4f * aw * fade));
+            p.fill(L3, Pen.rgba(f3, 0.62f * fade));
+            p.stroke(DRY, Pen.rgba(fire ? 0xffc23a : 0x16020a, 0.55f * fade), 1.1f);
             // ⑤ 点睛的朱红细笔：三条，盘在浓墨外侧
             L1.rewind();
             L2.rewind();
             L3.rewind();
             for (int k = 0; k < 3; k++) arm(Rs * 0.4f, Rs * 1.08f, rot * 1.3f + k * TAU / 3 + 0.6f, 2.6f, Rs * 0.05f);
-            p.fill(L1, Pen.rgba(0xb01c30, 0.5f * fade));
-            p.fill(L3, Pen.rgba(0xe0405a, 0.7f * fade));
+            p.fill(L1, Pen.rgba(fire ? 0xffe9a0 : 0xb01c30, 0.5f * fade));
+            p.fill(L3, Pen.rgba(fire ? 0xfffff0 : 0xe0405a, 0.7f * fade));
             // ⑥ 甩出去的墨点，绕着转
             for (int k = 0; k < 14; k++) {
                 float q = frac(k * 0.37f + 0.1f);
                 float a = rot * (1.5f + (k % 3) * 0.3f) * ((k & 1) == 0 ? 1 : -1) + k * 2.399f;
                 float r = Rs * (0.3f + 0.85f * q);
-                p.circle((float) Math.cos(a) * r, (float) Math.sin(a) * r, (0.9f + (k % 3) * 0.8f) * Math.max(0.4f, s), Pen.rgba(k % 5 == 0 ? 0x8a1424 : 0x16020a, 0.8f * fade));
+                p.circle((float) Math.cos(a) * r, (float) Math.sin(a) * r, (0.9f + (k % 3) * 0.8f) * Math.max(0.4f, s), Pen.rgba(fire ? (k % 3 == 0 ? 0xfff2a0 : 0xff7a1e) : (k % 5 == 0 ? 0x8a1424 : 0x16020a), 0.8f * fade));
             }
         }
         c.restore();

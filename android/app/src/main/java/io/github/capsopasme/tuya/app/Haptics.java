@@ -191,6 +191,8 @@ final class Haptics {
         cues[Snd.DARKWINGS] = new Cue(4, 0, NONE, 40, 180, 30, 0, 70, 255, 40, 0, 120, 140, 40, 60);
         cues[Snd.CLOAK] = new Cue(4, 0, NONE, 20, 110, 55, 0, 14, 130, 55, 0, 14, 150, 55, 0, 18, 170, 90, 0, 40, 60);
         cues[Snd.DRAGON] = new Cue(4, 0, HEAVY, 30, 120, 20, 150, 30, 190, 40, 230, 120, 255, 100, 200, 120, 140, 80, 90, 60, 50);
+        cues[Snd.DRAGON_CHARGE] = dragonCharge();
+        cues[Snd.DRAGON_OUT] = dragonOut();
         cues[Snd.BOOM] = new Cue(4, 0, HEAVY, 40, 255, 30, 0, 60, 210, 40, 0, 50, 120);
         cues[Snd.BLOOD] = bloodIn();
         cues[Snd.BLOOD_OUT] = bloodOut();
@@ -256,6 +258,31 @@ final class Haptics {
         int[] build() {
             return java.util.Arrays.copyOf(a, n);
         }
+    }
+
+    /** 化龙聚气（慢动作约 1 真实秒）：越来越急的心跳般的震动，渐强；到点由 {@link Snd#DRAGON} 的重锤接上 */
+    private static Cue dragonCharge() {
+        int[] t = {80, 420, 750, 900, 960};
+        int[] a = {70, 105, 145, 185, 220};
+        Pat p = new Pat();
+        for (int i = 0; i < t.length; i++) {
+            p.pauseUntil(t[i]);
+            p.add(22, a[i]).add(46, 0).add(18, a[i] * 3 / 4);
+        }
+        return new Cue(4, 0, NONE, p.build());
+    }
+
+    /** 化龙退场（慢动作约 1.4 真实秒）：三下越来越慢、越来越轻的“翅膀”闷震，间隙里火星的轻点 */
+    private static Cue dragonOut() {
+        Pat p = new Pat();
+        int[] t = {100, 600, 1150};
+        int[] a = {170, 130, 90};
+        for (int i = 0; i < t.length; i++) {
+            p.pauseUntil(t[i]);
+            p.add(40, a[i]).add(30, 0).add(20, a[i] / 2);
+            if (i < t.length - 1) p.pauseUntil(t[i] + 260).add(10, 50).add(40, 0).add(10, 40);
+        }
+        return new Cue(3, 0, NONE, p.build());
     }
 
     /**

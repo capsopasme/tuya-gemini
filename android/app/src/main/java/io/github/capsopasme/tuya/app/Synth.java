@@ -487,9 +487,9 @@ final class Synth {
                 break;
             }
             case Snd.DRAGON: {
-                // 玻璃碎 -> 一口吸气 -> 低沉的龙吼（FM 咆哮 + 超低音 + 噪声）-> 圆润的铜管号角，一个大三和弦收尾
-                noise(0.1, 0.14, 6000, 0);
-                tone(SINE, 1600, 140, 0.2, 0.1, 0.02);
+                // 破身而出（聚气之后）：低沉的龙吼（FM 咆哮 + 超低音 + 噪声）-> 圆润的铜管号角，一个大三和弦收尾
+                // （玻璃碎和吸气已经挪到 DRAGON_CHARGE 里了）
+                noise(0.06, 0.3, 7000, 0);
                 growl(120, 50, 1.0, 0.28, 0.2, 31, 3.2);
                 tone(SINE, 60, 32, 1.1, 0.45, 0.2);
                 noise(0.9, 0.34, 600, 0.2);
@@ -501,6 +501,55 @@ final class Synth {
                 for (double f : chord) brass(f, 0.7, 0.05, 0.98);
                 reverb(0.26, 1.5);
                 edges(0.002, 0.1);
+                break;
+            }
+            case Snd.DRAGON_CHARGE: {
+                // 化龙·聚气（慢动作约 1 秒）：玻璃碎 -> 火焰被吸进来（气流越拉越高）+ 噼啪的火星越来越密 -> 低频嗡鸣和越来越急的心跳，
+                // 最后一小截全部往上拱，等着龙吼
+                noise(0.1, 0.14, 6000, 0);
+                tone(SINE, 1600, 140, 0.2, 0.1, 0.02);
+                pad(55, 1.05, 0.15, 0, 0.95);
+                pad(82.41, 1.05, 0.1, 0.05, 0.95);
+                pad(110, 1.05, 0.06, 0.1, 0.95);
+                swell(1.0, 0.2, 180, 1900, 0.04, 0.92, 1.4);
+                swell(0.8, 0.08, 1800, 5400, 0.2, 0.92, 2);
+                for (int i = 0; i < 22; i++) {
+                    double u = i / 21.0;
+                    double t = 0.12 + 0.86 * (1 - Math.pow(1 - u, 1.8));
+                    noise(0.03, 0.08 + 0.16 * u, 5200, t);
+                    tone(SINE, 1200 + 1400 * u, 500, 0.03, 0.025 + 0.03 * u, t);
+                }
+                double[] beats = {0.08, 0.42, 0.75, 0.9, 0.96};
+                for (int i = 0; i < beats.length; i++) {
+                    double v = 0.4 + 0.08 * i;
+                    tone(SINE, 75, 38, 0.2, v, beats[i]);
+                    tone(SINE, 150, 70, 0.12, v * 0.5, beats[i]);
+                    noise(0.07, v * 0.45, 320, beats[i]);
+                }
+                tone(SAW, 110, 440, 0.3, 0.1, 0.74);
+                reverb(0.24, 1.4);
+                edges(0.002, 0.08);
+                break;
+            }
+            case Snd.DRAGON_OUT: {
+                // 化龙·退场（慢动作约 1.4 秒）：低沉的吐息一路往下沉 + 三下越来越慢的翅膀 + 渐稀的火星噼啪，最后火星聚回来的一声轻响
+                swell(1.4, 0.18, 1700, 150, 0, 0.1, 1.2);
+                pad(65.41, 1.4, 0.12, 0, 0.3);
+                pad(98, 1.4, 0.06, 0.05, 0.3);
+                double[] wb = {0.12, 0.6, 1.15};
+                for (int i = 0; i < wb.length; i++) {
+                    double v = 0.3 - 0.06 * i;
+                    noise(0.3, v, 360, wb[i]);
+                    tone(SINE, 85, 42, 0.3, v * 0.7, wb[i]);
+                }
+                for (int i = 0; i < 16; i++) {
+                    double u = i / 15.0;
+                    noise(0.025, 0.18 * (1 - 0.7 * u), 5800, 0.05 + 1.15 * u * u * 0.6 + 0.5 * u);
+                }
+                tone(SINE, 660, 1500, 0.16, 0.08, 1.28);
+                bell(BELL_CELESTA, 1046.5, 0.8, 0.08, 1.32);
+                reverb(0.22, 1.2);
+                edges(0.002, 0.08);
                 break;
             }
             case Snd.DRAGONFLAP:
@@ -760,6 +809,8 @@ final class Synth {
             case Snd.CLOAK: return 6200;
             case Snd.DARKWINGS:
             case Snd.DRAGON:
+            case Snd.DRAGON_CHARGE:
+            case Snd.DRAGON_OUT:
             case Snd.BLOOD:
             case Snd.BLOOD_OUT:
             case Snd.BLOOD_END: return 7000;
@@ -782,6 +833,8 @@ final class Synth {
     static double level(int id) {
         switch (id) {
             case Snd.DRAGON: return 0.78;
+            case Snd.DRAGON_CHARGE: return 0.75;
+            case Snd.DRAGON_OUT: return 0.5;
             case Snd.BLOOD:
             case Snd.BLOOD_END: return 0.8;
             case Snd.DARKWINGS: return 0.68;
