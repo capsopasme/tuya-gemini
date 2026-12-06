@@ -15,7 +15,6 @@ import android.graphics.RectF;
 import io.github.capsopasme.tuya.game.C;
 import io.github.capsopasme.tuya.game.Hero;
 import io.github.capsopasme.tuya.game.Rng;
-import io.github.capsopasme.tuya.game.Twist;
 
 /**
  * 主角“小海星”：绿色的肥肥海星，五条胖手臂，正面朝前，张嘴吐泡泡球。
@@ -29,7 +28,7 @@ public final class HeroArt {
     /** 把当前姿态换算成各部位的位置，画角色、画残影、3D 着色器共用 */
     public static final class Geom {
         public int st;
-        public float vy, L, sxB, syB, b2, bd, by, look, pose, shootK, aim, fk = 1;
+        public float vy, L, sxB, syB, b2, bd, by, look, pose, shootK, aim;
         public final float[] top = new float[2];
         public final float[][] sides = new float[2][2];
         public final float[][] legs = new float[2][2];
@@ -111,11 +110,7 @@ public final class HeroArt {
         // 体操动作：直体（tk < 0，双臂过头、双腿并拢）/ 团身（tk > 0，四肢收向身体、膝盖抱到胸前）/ 亮相（fl > 0，五肢向外舒展成“大”字）
         float tk = (float) d.tuck, fl = (float) d.flare;
         if (tk != 0 || fl != 0) acro(g, tk, fl, by, sxA, syB);
-        g.fk = 1;
-        if (d.flat > 0.001) {
-            twist(g, d, by, sxA);
-            look = lerp(look, (float) Math.sin(d.yaw) * 0.9f * d.flatDir, (float) d.flat);
-        }
+        if (d.swim > 0.001) swim(g, d, by, sxA, syB);
         g.st = st;
         g.vy = vy;
         g.L = L;
@@ -130,22 +125,34 @@ public final class HeroArt {
         g.aim = aim;
     }
 
-    private static final float[] TW = new float[3];
-    private static final float[] TW_LEN = {1.1f, 1.04f, 1.04f, 1.0f, 1.0f};
-
-    /** 蝴蝶扭转：五个肢尖从“站着的星形”过渡到“横躺在水平面里、绕竖直轴转着”的投影位置；转到背对镜头时脸藏起来（见 {@link Twist}） */
-    private static void twist(Geom g, Hero d, float by, float sxA) {
-        float k = (float) d.flat;
-        for (int i = 0; i < 5; i++) {
-            Twist.project(i, d.yaw, d.flatDir, TW);
-            float tx = TW[0] * ARM_LEN * TW_LEN[i] * sxA, ty = by + TW[1] * ARM_LEN * TW_LEN[i];
-            float[] o = i == 0 ? g.top : i < 3 ? g.sides[i - 1] : g.legs[i - 3];
-            o[0] = lerp(o[0], tx, k);
-            o[1] = lerp(o[1], ty, k);
+    /**
+     * 笨拙的划水：小海星像在水里扑腾——两条手臂一高一低、一快一慢地划，两条腿不同步地乱蹬，脑袋跟着晃。
+     * 只改写五个肢尖的位置（2D / 3D / 残影共用），所以 3D 模式下直接生效；左右错开相位、幅度不一，才显得笨。
+     */
+    private static void swim(Geom g, Hero d, float by, float sxA, float syB) {
+        float k = (float) d.swim, ph = (float) d.swimPh;
+        // 手臂：从“斜上方举起”划到“斜下方”，左右相位差约 0.9 弧度、幅度不同，一边划得大一边划得小
+        for (int i = 0; i < 2; i++) {
+            int s = i == 0 ? -1 : 1;
+            float th = -0.2f + (i == 0 ? 0.95f : 0.75f) * (float) Math.sin(ph + (i == 0 ? 0f : 0.9f));
+            float len = ARM_LEN * (1.02f + 0.12f * (float) Math.cos(ph + (i == 0 ? 0f : 0.9f)));
+            float tx = s * (float) Math.cos(th) * len * sxA, ty = by + (float) Math.sin(th) * len * syB;
+            g.sides[i][0] = lerp(g.sides[i][0], tx, k);
+            g.sides[i][1] = lerp(g.sides[i][1], ty, k);
         }
-        float cs = (float) Math.cos(d.yaw);
-        float vis = clamp((cs + 0.2f) / 0.5f, 0, 1);
-        g.fk = lerp(1, vis, k);
+        // 腿：蛙蹬 + 乱踢，两条腿的节奏各不相同（0.8 倍频、相位差 2 弧度左右）
+        for (int i = 0; i < 2; i++) {
+            int s = i == 0 ? -1 : 1;
+            float q = 0.78f * ph + (i == 0 ? 1.9f : 3.7f);
+            float th = 1.05f + 0.55f * (float) Math.sin(q);
+            float len = ARM_LEN * (0.96f + 0.1f * (float) Math.cos(q));
+            float tx = s * (float) Math.cos(th) * len * sxA, ty = by + (float) Math.sin(th) * len * syB;
+            g.legs[i][0] = lerp(g.legs[i][0], tx, k);
+            g.legs[i][1] = lerp(g.legs[i][1], ty, k);
+        }
+        // 脑袋：慢半拍地左右晃、上下点
+        g.top[0] = lerp(g.top[0], 4.5f * (float) Math.sin(ph * 0.5f + 0.6f), k * 0.9f);
+        g.top[1] = lerp(g.top[1], by - (ARM_LEN + 1) * syB * (0.96f + 0.06f * (float) Math.sin(ph + 1.7f)), k);
     }
 
     /** 体操姿态：直接改写 geom 里五个肢尖的位置（2D / 3D / 残影共用），见 geom() 里的调用 */
@@ -245,7 +252,7 @@ public final class HeroArt {
     private int gcNext;
 
     /**
-     * 残影。style 0 = 普通的一层淡色剪影；style 1 = “定格”：半透明的填充 + 一圈亮边（蝴蝶扭转里每隔一小段留下的一帧频闪定格）
+     * 残影。style 0 = 普通的一层淡色剪影；style 2 = 多重残像：纯平涂、一层层逐渐变浅（蹦床划水时的回声）
      */
     void ghost(Hero d, float x, float y, float alpha, int col, int style) {
         if (d.state == Hero.DRAGON) return;
@@ -279,10 +286,9 @@ public final class HeroArt {
         c.translate(x, y);
         c.scale(HS, HS);
         c.concat(gcMat[slot]);
-        if (style == 1) {
-            p.fill(gcPath[slot], Pen.rgba(col, alpha * 0.45f));
-            p.stroke(gcPath[slot], Pen.rgba(0xffffff, Math.min(1, alpha * 1.5f)), 1.5f);
-            p.stroke(gcPath[slot], Pen.rgba(col, Math.min(1, alpha * 1.2f)), 3.2f);
+        if (style == 2) {
+            // 多重残像：纯平涂的剪影，越老越浅（颜色和透明度都在 Scene 里按寿命算好）；先出的在下、后出的叠在上，一层一层看得清
+            p.fill(gcPath[slot], Pen.rgba(col, alpha));
         } else {
             p.fill(gcPath[slot], Pen.rgba(col, alpha));
         }
@@ -609,8 +615,7 @@ public final class HeroArt {
         // 肚皮：挂在第二层弹簧上，比身体晃得更晚、更大
         p.ovalFill(0, by + 8 * syB + b2 * 6, 10.5f * sxB * (1 + b2 * 0.28f), Math.max(3, 7 * syB * (1 - b2 * 0.22f)), 0xccf0ffd2);
 
-        // 脸：随朝向做视差（蝴蝶扭转背对镜头的时候不画）
-        if (g.fk <= 0.05f) return;
+        // 脸：随朝向做视差
         float f = 3.4f * look;
         float re = clamp(5.8f + (sxB - 1) * 1.2f, 5, 7);
         float px = look * 1.6f, py = pose * 1.2f;

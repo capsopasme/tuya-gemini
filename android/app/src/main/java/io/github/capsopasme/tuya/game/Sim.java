@@ -691,12 +691,11 @@ public final class Sim {
             }
             double maxTuck = 0, maxFlare = 0, maxRoll = 0, rollSum = 0, last = g.dd.roll;
             boolean ended = false;
-            double maxFlat = 0, maxYaw = 0;
+            double maxFlat = 0;
             for (int i = 0; i < 120 * 3; i++) {
                 g.update(DT, 0);
                 g.nEvents = 0;
-                maxFlat = Math.max(maxFlat, g.dd.flat);
-                maxYaw = Math.max(maxYaw, g.dd.yaw);
+                maxFlat = Math.max(maxFlat, g.dd.swim);
                 maxTuck = Math.max(maxTuck, g.dd.tuck);
                 maxFlare = Math.max(maxFlare, g.dd.flare);
                 double dr = g.dd.roll - last;
@@ -711,14 +710,13 @@ public final class Sim {
             }
             double turns = Math.abs(rollSum) / (2 * Math.PI);
             if (kind == 1 && !(maxTuck > 0.8)) fails.add("弹簧的后空翻应有团身，最大 tuck=" + maxTuck);
-            if (kind == 2 && maxTuck > 0.2) fails.add("蹦床的蝴蝶扭转身体应一直舒展、不团身，最大 tuck=" + maxTuck);
+            if (kind == 2 && maxTuck > 0.2) fails.add("蹦床划水时身体应一直舒展、不团身，最大 tuck=" + maxTuck);
             if (kind == 2) {
-                if (!(maxFlat > 0.95)) fails.add("蝴蝶扭转应横躺下来，最大 flat=" + maxFlat);
-                if (Math.abs(maxYaw / (2 * Math.PI) - C.TRICK_TURNS[1]) > 0.1) fails.add("蝴蝶扭转应绕竖直轴转满 " + C.TRICK_TURNS[1] + " 圈，实际 " + maxYaw / (2 * Math.PI));
-                if (g.dd.flat != 0 || g.dd.yaw != 0) fails.add("蝴蝶扭转结束后应站直：flat=" + g.dd.flat + " yaw=" + g.dd.yaw);
-                if (turns > 0.1) fails.add("蝴蝶扭转不该有翻筋斗式的整圈滚转，实际 " + turns + " 圈");
+                if (!(maxFlat > 0.95)) fails.add("蹦床应有四肢划水的动作，最大 swim=" + maxFlat);
+                if (g.dd.swim != 0) fails.add("划水结束后四肢应收回：swim=" + g.dd.swim);
+                if (turns > 0.15) fails.add("蹦床划水不该翻筋斗，roll 转了 " + turns + " 圈");
             }
-            System.out.printf(Locale.ROOT, "体操动作 %d：flat 最大 %.2f，yaw 最大 %.2f 圈，roll 圈数 %.2f%n", kind, maxFlat, maxYaw / (2 * Math.PI), turns);
+            System.out.printf(Locale.ROOT, "体操动作 %d：swim 最大 %.2f，roll 圈数 %.2f%n", kind, maxFlat, turns);
             if (!(maxFlare > 0.8)) fails.add("体操动作应有展开亮相，最大 flare=" + maxFlare);
             if (!ended) fails.add("体操动作应在空中结束");
             if (kind == 1 && Math.abs(turns - C.TRICK_TURNS[kind - 1]) > 0.35) fails.add("体操动作翻腾圈数应约 " + C.TRICK_TURNS[kind - 1] + "，实际 " + turns);

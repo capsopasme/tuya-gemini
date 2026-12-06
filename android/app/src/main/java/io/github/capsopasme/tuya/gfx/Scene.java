@@ -297,6 +297,13 @@ public final class Scene {
         return w;
     }
 
+    /** 往白色混：残影越老越浅（t：0 原色 → 1 偏白） */
+    private static int paler(int col, float t) {
+        float k = 0.7f * Math.min(1, Math.max(0, t));
+        int r = (int) (((col >> 16) & 255) * (1 - k) + 255 * k), g = (int) (((col >> 8) & 255) * (1 - k) + 255 * k), b = (int) ((col & 255) * (1 - k) + 255 * k);
+        return (r << 16) | (g << 8) | b;
+    }
+
     void effects(Canvas c, ArrayList<Fx> list, boolean front, float top, float bot) {
         Pen p = pen;
         for (int i = 0, n = list.size(); i < n; i++) {
@@ -389,7 +396,7 @@ public final class Scene {
                 }
                 case Fx.GHOST:
                     p.ga = 1;
-                    if (f.d.state == Hero.NORMAL || Hero.flying(f.d.state) || f.d.state == Hero.BLINK) hero.ghost(f.d, fx, fy, f.n == 1 ? al * (0.35f + 0.65f * al) : al * (f.d.state == Hero.BLINK ? 0.55f : 0.42f) * (f.r > 0 ? (float) f.r : 1), f.col, f.n);
+                    if (f.d.state == Hero.NORMAL || Hero.flying(f.d.state) || f.d.state == Hero.BLINK) hero.ghost(f.d, fx, fy, f.n == 2 ? 0.62f * al : al * (f.d.state == Hero.BLINK ? 0.55f : 0.42f) * (f.r > 0 ? (float) f.r : 1), f.n == 2 ? paler(f.col, 1 - al) : f.col, f.n);
                     break;
                 case Fx.FEATHER:
                     sprites.feather(c, f.dark, fx, fy, (float) f.r, deg((float) f.rot), Math.min(1, al * 2), p.bmp);

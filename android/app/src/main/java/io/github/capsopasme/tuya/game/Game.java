@@ -45,7 +45,7 @@ public final class Game {
     public int flashCol = 0xffffff;
     double ghostT, ghostCd, trailT, whirT, octoU;
     /** 残影的间隔（蝴蝶扭转的后半段会缩短，让残影越来越密） */
-    double ghostGap = 0.034;
+    double ghostGap = 0.034, ghostX, ghostY;
     public double startY, topY;
     double lastHazardY, lastX;
     public final Hero dd = new Hero();
@@ -145,7 +145,7 @@ public final class Game {
         ghostT = ghostCd = trailT = whirT = 0;
         ghostGap = 0.034;
         trickRoll = trickPose = 0;
-        twLate = twTipCd = 0;
+        swimLate = 0;
         trickDir = 1;
         blinkY0 = blinkDist = blinkGhostY = 0;
         lives = 0;
@@ -1069,24 +1069,12 @@ public final class Game {
         f.col = dd.state == DARKWINGS ? 0xa46bff : dd.state == WINGS ? 0xffe07a : dd.state == OCTOPUS ? OCTO_GLOW[dd.octoTier]
                 : dd.state == BLINK ? 0x7df9ff : dd.trick == TRICK_TRAMP ? 0xff9ab8 : dd.trick == TRICK_SPRING ? 0xffd93b : 0xb6f783;
         f.life = dd.state == DARKWINGS ? 0.26 : 0.3;
-        if (dd.trick == TRICK_TRAMP && dd.flat > 0.3) {
-            // 蝴蝶扭转：残影随转角换色（粉 -> 橙 -> 金 -> 青 -> 紫 -> 白，转一圈走一遍），后半段越留越久、越来越亮
-            f.col = twistCol(dd.yaw, 0);
-            f.life = 0.3 + 0.2 * twLate;
-            f.r = 0.9 + 0.8 * twLate;
+        if (dd.trick == TRICK_TRAMP && dd.swim > 0.3) {
+            // 划水：动画片式的多重残像——拖得长（越到末段越久）、一层层逐渐变浅，每一层带着当时四肢的姿势
+            f.col = 0xff8fb8;
+            f.life = 0.55 + 0.25 * swimLate;
+            f.n = 2;
         }
-        addFx(f);
-    }
-
-    /** 蝴蝶扭转的一帧“定格”：留在原地、亮边描出剪影，像频闪连拍 */
-    void twistStamp(int idx) {
-        Fx f = newFx(Fx.GHOST);
-        f.d.copyFrom(dd);
-        f.x = dd.x;
-        f.y = dd.y;
-        f.n = 1;
-        f.col = twistCol(dd.yaw, idx * 2);
-        f.life = 0.85;
         addFx(f);
     }
 
@@ -1503,8 +1491,19 @@ public final class Game {
         if (ghostT > 0) {
             ghostT -= dt;
             ghostCd -= dt;
-            if (ghostCd <= 0) {
+            if (d.trick == TRICK_TRAMP && d.swim > 0.3) {
+                // 划水的多重残像按“走过的距离”均匀出层（而不是按时间），这样在最高点慢下来的时候层也不会叠成一团
+                double dist = Math.hypot(d.x - ghostX, d.y - ghostY);
+                if ((ghostCd <= 0 && dist >= CENTER * (1.3 - 0.3 * swimLate)) || ghostCd < -0.14) {
+                    ghostCd = ghostGap;
+                    ghostX = d.x;
+                    ghostY = d.y;
+                    addGhost();
+                }
+            } else if (ghostCd <= 0) {
                 ghostCd = ghostGap;
+                ghostX = d.x;
+                ghostY = d.y;
                 addGhost();
             }
         }
@@ -2918,80 +2917,40 @@ public final class Game {
         if (kind == TRICK_TRAMP) trickDir = d.vx > 25 ? 1 : d.vx < -25 ? -1 : d.facing;
         else trickDir = d.vx > 25 ? -1 : d.vx < -25 ? 1 : -d.facing;
         trickPose = -1;
-        twLate = twTipCd = 0;
-        twStamp = twRing = 0;
+        swimLate = 0;
+        d.swimPh = 0;
     }
 
-    // ---------- 蝴蝶扭转的特效 ----------
-    private static final int[] TW_COL = {0xff6fb5, 0xff9a5c, 0xffe27a, 0x7df9ff, 0x9d8bff, 0xffffff};
-    private final float[] twTmp = new float[3];
-    private double twLate, twTipCd;
-    private int twStamp, twRing;
-    private double twPrevV;
-
-    /** 转角 -> 彩虹色：转一圈把 6 个颜色走一遍，off 是错开的色阶 */
-    static int twistCol(double yaw, int off) {
-        int i = (int) Math.floor(yaw / TAU * 6 + 0.5) + off;
-        return TW_COL[((i % 6) + 6) % 6];
-    }
+    // ---------- 蹦床划水的特效 ----------
+    private double swimLate;
 
     /**
-     * 扭转过程中每步调用（v：0..1 的转角进度）。越到末段越炫：
-     * 残影越来越密、越留越久、随转角换色；肢尖拖出一道道彩色的光点螺旋；每隔一段留一帧亮边的“定格”（频闪连拍）；
-     * 身体周围扩开一圈圈压扁的水墨环，像旋翼划出来的圆盘。
+     * 划水过程中每步调用（u：0..1 的进度）：推进四肢拨动的相位；残影像动画片里的“多重残像”——
+     * 一层层间隔均匀、逐层变浅变淡、拖得很长，越到末段越密、拖得越久。
      */
-    private void twistFx(double dt, double v) {
+    private void swimFx(double dt, double u) {
         Hero d = dd;
-        if (d.trickT - dt <= C.TRICK_STRETCH[1] + 1e-9) {
-            twStamp = twRing = 0;
-            twTipCd = 0;
-            twPrevV = 0;
-        }
-        twLate = smooth(clamp((v - 0.3) / 0.6, 0, 1));
-        ghostT = Math.max(ghostT, 0.06);
-        ghostGap = 0.032 - 0.018 * twLate;
-        double cx = d.x, cy = d.y - CENTER;
-        if (d.flat > 0.85 && fx.size() < 250) {
-            twTipCd -= dt;
-            if (twTipCd <= 0) {
-                twTipCd = 0.02 - 0.009 * twLate;
-                for (int i = 0; i < 3; i++) { // 头 + 两条手臂
-                    Twist.project(i, d.yaw, d.flatDir, twTmp);
-                    double x = cx + twTmp[0] * Twist.ARM * 1.06 * C.HS, y = cy + twTmp[1] * Twist.ARM * 1.06 * C.HS;
-                    double near = 1 + 0.35 * twTmp[2];
-                    part(rnd() < 0.18 ? Fx.S_STAR : Fx.S_DOT, x, y, (rnd() - 0.5) * 20, (rnd() - 0.5) * 20 + 10, 0, 2.2,
-                            (1.6 + 1.2 * twLate) * near, (rnd() - 0.5) * 6, twistCol(d.yaw, i * 2 + 1), 0.3 + 0.18 * twLate);
-                }
-            }
-        }
-        // 频闪定格：后半段 4 帧
-        if (twStamp < 4 && v >= 0.5 + 0.14 * twStamp) twistStamp(twStamp++);
-        // 旋翼圆盘：身体周围一圈圈压扁的环
-        if (twRing < 3 && v >= 0.25 + 0.27 * twRing) {
-            inkRing(cx, cy, 420 + 80 * twRing, 4 - twRing, twRing == 1 ? 0x7df9ff : 0xff7fb0, 0.16, 0.45, 0);
-            twRing++;
-        }
-        // 身后一团跟着转的彩光
-        if (twLate > 0.05 && (int) (d.trickT * 18) != (int) ((d.trickT - dt) * 18)) glow(cx, cy, 30 + 16 * twLate, twistCol(d.yaw, 3), 0.2, 0);
-        twPrevV = v;
+        d.swimPh += dt * TAU * 2.7;
+        swimLate = smooth(clamp((u - 0.25) / 0.65, 0, 1));
+        ghostT = Math.max(ghostT, 0.08);
+        ghostGap = 0.04 - 0.012 * swimLate;
     }
 
-    /** 扭转收势：一圈金色的光环、几圈压扁的彩环、一把四散的彩色小星星 */
-    private void twistFinishFx() {
+    /** 划水结束站稳的一瞬间：一圈淡粉的水墨环 + 几颗粉金色的小星星，不抢戏 */
+    private void swimFinishFx() {
         Hero d = dd;
         double cx = d.x, cy = d.y - CENTER;
         ring(cx, cy);
-        inkRing(cx, cy, 640, 5, 0xffd36e, 0.5, 0.55, 0);
-        inkRing(cx, cy, 520, 3, 0xff7fb0, 0.2, 0.5, 0.04);
-        inkRing(cx, cy, 420, 2.4, 0x7df9ff, 0.2, 0.46, 0.08);
-        glow(cx, cy, 90, 0xfff0aa, 0.3, 0);
+        inkRing(cx, cy, 520, 4, 0xff9ab8, 0.5, 0.5, 0);
+        glow(cx, cy, 70, 0xfff0aa, 0.26, 0);
         if (fx.size() < 280) {
-            for (int i = 0; i < 16; i++) {
-                double a = i / 16.0 * TAU + rnd() * 0.3, sp = 150 + rnd() * 190;
-                part(i % 3 == 0 ? Fx.S_STAR : Fx.S_DOT, cx + Math.cos(a) * 28, cy + Math.sin(a) * 22, Math.cos(a) * sp, Math.sin(a) * sp * 0.8, 60, 2.4, 2.8 + rnd() * 2.4, (rnd() - 0.5) * 10, TW_COL[i % 6], 0.5 + rnd() * 0.3);
+            for (int i = 0; i < 10; i++) {
+                double a = i / 10.0 * TAU + rnd() * 0.3, sp = 130 + rnd() * 150;
+                part(i % 3 == 0 ? Fx.S_STAR : Fx.S_DOT, cx + Math.cos(a) * 28, cy + Math.sin(a) * 22, Math.cos(a) * sp, Math.sin(a) * sp * 0.8, 60, 2.4,
+                        2.6 + rnd() * 2, (rnd() - 0.5) * 10, i % 2 == 0 ? 0xff9ab8 : 0xffe27a, 0.45 + rnd() * 0.25);
             }
         }
-        twLate = 0;
+        swimLate = 0;
     }
 
     private static double ease2(double u) { // 缓入缓出，翻腾在中段最快、两头柔和
@@ -3003,9 +2962,9 @@ public final class Game {
         Hero d = dd;
         if (d.trick == TRICK_NONE || st != NORMAL) {
             d.trick = TRICK_NONE;
-            if (d.flat != 0) { // 被打断：横躺的身体很快站起来
-                d.flat *= 1 - ease(18, dt);
-                if (d.flat < 0.01) d.flat = d.yaw = 0;
+            if (d.swim != 0) { // 被打断：四肢很快收回来
+                d.swim *= 1 - ease(18, dt);
+                if (d.swim < 0.01) d.swim = 0;
             }
             ghostGap = 0.034;
             if (d.tuck != 0 || d.flare != 0) {
@@ -3022,7 +2981,7 @@ public final class Game {
         double t = d.trickT, t0 = C.TRICK_STRETCH[k], t1 = C.TRICK_OPEN[k], t2 = C.TRICK_END[k];
         double tuckT, flareT, pose;
         double roll = 0;
-        double twFlat = 0, twYaw = 0;
+        double swimK = 0;
         if (t < t0) {
             // 挺身：手臂举过头顶、双腿并拢，身体拉成一支笔（tuck < 0 = 直体）
             tuckT = -1;
@@ -3031,16 +2990,13 @@ public final class Game {
         } else if (t < t1) {
             double u = (t - t0) / (t1 - t0);
             if (d.trick == TRICK_TRAMP) {
-                // 蝴蝶扭转（B-Twist）：像侧翻那样起跳，身体在空中横躺下来，头朝行进方向、双臂一前一后伸向纵深，
-                // 然后绕竖直轴一整圈地旋转（慢起、中段急转、慢收），最后站起来亮相。横躺 / 转角交给 Hero.flat / Hero.yaw，画面端按 3D 投影摆肢体
-                double v = clamp((u - 0.1) / 0.82, 0, 1);
+                // 划水：像侧翻那样起跳，然后海星在空中笨拙地拨动四肢，像在水里扑腾（相位 / 幅度在 HeroArt.swim 里，3D 也走肢尖），身体略向行进方向倾、随划水晃
                 tuckT = 0;
                 flareT = 0;
-                pose = -0.55;
-                twFlat = smooth(clamp(u / 0.22, 0, 1)) * (1 - smooth(clamp((u - 0.84) / 0.16, 0, 1)));
-                twYaw = smooth(v) * C.TRICK_TURNS[k] * TAU;
-                roll = -0.22 * twFlat; // 机头略微上扬
-                twistFx(dt, v);
+                pose = -0.4;
+                swimK = smooth(clamp(u / 0.14, 0, 1)) * (1 - smooth(clamp((u - 0.86) / 0.14, 0, 1)));
+                roll = (0.34 + 0.14 * Math.sin(d.swimPh * 0.6)) * swimK;
+                swimFx(dt, u);
             } else {
                 // 团身翻腾：前 20% 迅速抱紧，后 25% 放开
                 tuckT = smooth(clamp(u / 0.2, 0, 1)) * (1 - smooth(clamp((u - 0.75) / 0.25, 0, 1)));
@@ -3057,7 +3013,7 @@ public final class Game {
             pose = -0.85;
             roll = d.trick == TRICK_TRAMP ? 0 : C.TRICK_TURNS[k] * TAU;
             if (d.trick == TRICK_TRAMP) {
-                if (t - dt < t1) twistFinishFx(); // 转完站稳的一瞬间：一圈光环 + 星星炸开
+                if (t - dt < t1) swimFinishFx();
                 ghostGap = 0.034;
             }
             if (t >= t2) {
@@ -3065,9 +3021,7 @@ public final class Game {
                 d.flare = flareT;
             }
         }
-        d.flat = twFlat;
-        d.yaw = twYaw;
-        d.flatDir = (int) trickDir;
+        d.swim = swimK;
         double r = trickDir * roll;
         d.rollV = dt > 0 ? (r - trickRoll) / dt : 0;
         trickRoll = r;
