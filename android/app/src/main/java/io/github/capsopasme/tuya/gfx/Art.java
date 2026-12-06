@@ -824,6 +824,8 @@ final class Art {
             eye(p, 0, -2, 9, lookX, lookY);
             p.stroke(flyerBeakClaws, INK, 2);
         } else if (m.kind == Entities.M_OCTO) {
+            // 档位越低体型越小（碰撞盒在逻辑里同步缩放，m.scale = 1 是最大的珊瑚红一档）
+            if (m.scale != 1) c.scale((float) m.scale, (float) m.scale);
             octopus(p, m, mt, flash, lookX, lookY);
         } else {
             // UFO：光束先画

@@ -767,6 +767,18 @@ final class GameView extends View implements Choreographer.FrameCallback {
                 steps(0.08);
                 break;
             }
+            case "blink":
+            case "blink2":
+            case "blink-end": {
+                // 踩 UFO 闪现：blink = 蓄力瞬间，blink2 = 飞行途中（一道光），blink-end = 落点（冲击波 + 护盾）
+                fastForward(4);
+                Entities.Monster ufo = game.makeMonster(Entities.M_UFO, game.dd.x, game.dd.y + 52);
+                game.monsters.add(ufo);
+                game.dd.vy = 700;
+                for (int i = 0; i < 240 && game.dd.state != Hero.BLINK; i++) game.update(STEP, 0);
+                steps(s.equals("blink") ? 0.06 : s.equals("blink2") ? C.BLINK_CHARGE + 0.1 : C.BLINK_CHARGE + C.BLINK_FLY + 0.12);
+                break;
+            }
             case "dead": {
                 fastForward(4);
                 Entities.Monster m = game.makeMonster(Entities.M_BLOB, game.dd.x, game.dd.y - 20);

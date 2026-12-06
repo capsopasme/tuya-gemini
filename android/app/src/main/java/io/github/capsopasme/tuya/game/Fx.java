@@ -9,6 +9,9 @@ public final class Fx {
             // col / col2 = 原物体上 / 下半部分的颜色（ARGB，0 = 没有）；(a0, a1) = 冲击波的来源（光遁头）；g > 0 = 反过来：粉末聚拢成形
             ASH = 16, // 飘落的灰烬：g = 跟着镜头走的比例（越接近 1 越像“挂在屏幕上”，落得越慢）；n > 0 = 带火星的（先烧红再冷成灰）；
             // size = 左右飘荡的幅度，w = 飘荡的频率，ph = 飘荡相位，col = 灰的颜色
+            VORT = 19, // 入魔的 3D 漩涡·后半圈（画在小海星身后）：x, y = 身体中心（每帧跟着主角），R = 漏斗口半径，h = 高，n = 环数，flat = 椭圆扁度，a0 = 相位，spin = 转速
+            VORTF = 20, // 同上·前半圈（画在小海星身前）；和 VORT 成对生成，参数一样
+            LANE = 18, // 闪现的光轨：从 (x, y) 贯到 (a0, a1) 的一道青白色光带（带电弧），渐渐细下去 / 淡出，w = 宽度，ph = 电弧种子
             INKBOLT = 17; // 水墨雷电：从 (x, y) 劈到 (a0, a1)，ph 是形状种子，w 是粗细，g = 跟着镜头走的比例（1 = 钉在屏幕上）
     // 粒子形状
     public static final int S_DOT = 0, S_STAR = 1, S_FIRE = 2, S_HEART = 3, S_LEAF = 4, S_SHARD = 5;
@@ -33,6 +36,6 @@ public final class Fx {
     }
 
     public static boolean front(int k) {
-        return k == RAYS || k == PART || k == FIRE || k == STREAK || k == TEXT || k == BOLT || k == DUST || k == ASH || k == INKBOLT;
+        return k == RAYS || k == PART || k == FIRE || k == STREAK || k == TEXT || k == BOLT || k == LANE || k == VORTF || k == DUST || k == ASH || k == INKBOLT;
     }
 }

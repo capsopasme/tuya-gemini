@@ -13,6 +13,8 @@ public final class Snd {
             CHEST_PLAIN = 39, // 宝箱开出普通道具：比史诗宝箱轻一点的“咔哒 + 叮叮”
             BLOOD_OUT = 40, // 血遁散去的收势：慢动作里一点点蓄起来的电弧嗡鸣（约 1.1 真实秒，到点接雷爆）
             BLOOD_END = 41, // 血遁散去的雷爆：一记炸雷 + 长长的余震
-            BLOOD_BOLT = 42; // 飞行途中的水墨雷电：一声撕开宣纸般的脆响，接一阵闷雷
-    public static final int COUNT = 43;
+            BLOOD_BOLT = 42, // 飞行途中的水墨雷电：一声撕开宣纸般的脆响，接一阵闷雷
+            BLINK = 43, // 闪现·起：蓄力的上扬电流嗡鸣，接一记“滋啦”和往上扫过去的风
+            BLINK_LAND = 44; // 闪现·落：落点一记低沉的冲击 + 清脆的钟琴
+    public static final int COUNT = 45;
 }

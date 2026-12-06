@@ -70,6 +70,8 @@ public final class Entities {
     public static final class Monster {
         public int kind;
         public double x, y, x0, y0, t, flash, vx, vy, rot, w, h, amp, sp, px, py;
+        /** 画面缩放（章鱼怪按档位越低越小；w / h 已经按它缩过，碰撞直接用 w / h） */
+        public double scale = 1;
         public int hp;
         /** 章鱼怪的档位（颜色）：0 青绿 / 1 紫 / 2 珊瑚红，其它怪物为 0 */
         public int tier;

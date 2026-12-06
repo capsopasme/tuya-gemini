@@ -38,6 +38,11 @@ public final class Grad {
         s.setLocalMatrix(M);
     }
 
+    /** 把单位渐变铺成以 (x, y) 为中心、半轴 rx / ry 的椭圆（place 的别名，语义更直白） */
+    public static void placeEllipse(Shader s, float x, float y, float rx, float ry) {
+        place(s, x, y, rx, ry);
+    }
+
     /** 同 place，再绕 (x, y) 转 deg 度 */
     public static void placeRot(Shader s, float x, float y, float sx, float sy, float deg) {
         M.setScale(sx, sy);

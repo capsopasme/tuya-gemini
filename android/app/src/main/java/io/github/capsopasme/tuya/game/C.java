@@ -32,6 +32,10 @@ public final class C {
     public static final double[] OCTO_TIER_T = {2.9, 3.6, 4.55};
     public static final double[] OCTO_TIER_VX = {1.0, 1.1, 1.2};
     public static final double[] OCTO_TIER_SHIELD = {0.7, 0.95, 1.2};
+    // 章鱼怪本体也跟着档位削弱：越低档体型越小、血越薄、游得越慢（珊瑚红 = 原来的那只：整体 60x46、2 枪、速度 35~65）
+    public static final double[] OCTO_MON_SCALE = {0.62, 0.8, 1.0}; // 体型（宽高同比例）
+    public static final int[] OCTO_MON_HP = {1, 1, 2}; // 要打几枪
+    public static final double[] OCTO_MON_SPEED = {0.55, 0.78, 1.0}; // 横向游动速度的倍数
     public static final double OCTO_V = OCTO_TIER_V[2]; // 最强一档（珊瑚红）
     public static final double OCTO_T = OCTO_TIER_T[2];
     public static final double WING_V = 1350; // 飞翼：比喷气背包快六成、飞得更久，一路撞碎怪物，无视黑洞和 UFO
@@ -55,6 +59,25 @@ public final class C {
     public static final double DRAGON_BREATH_CD = 0.11; // 龙息火球的间隔
     public static final double DRAGON_CAM_FRAC = 0.42; // 飞龙时镜头把它放得更靠下，前方看得更远
     public static final double DRAGON_CAM_K = 40;
+    // 飞龙画面上的几个锚点（相对主角脚底，世界坐标单位）：龙嘴（喷火、火球出口）、尾尖（拖火）、翼尖（甩火星的位置）
+    public static final double DRAGON_ROAR_T = 1.3; // 咆哮的周期：冲击波 + 一大蓬火 + 下颌张开
+    public static final double DRAGON_ROAR_LEAD = 0.2; // 变身那一下就是第一次咆哮（比周期的起点晚 0.2 秒达到峰值）
+    public static final double DRAGON_MOUTH_Y = -114;
+    public static final double DRAGON_TAIL_Y = 108;
+    public static final double DRAGON_WING_SPAN = 118;
+    // 闪现：踩到 UFO 触发。先在原地蓄力 BLINK_CHARGE 秒，再以极快的速度往上冲 BLINK_FLY 秒（世界在身边飞掠），
+    // 落点比起点高出 BLINK_MIN~BLINK_MAX 分之间的随机距离（1 分 = 2 像素），到了给一段护盾、再起跳
+    public static final double BLINK_MIN = 100; // 分
+    public static final double BLINK_MAX = 1000; // 分
+    public static final double BLINK_CHARGE = 0.14;
+    public static final double BLINK_FLY = 0.22;
+    public static final double BLINK_SHIELD_T = 1.6;
+    // 体操动作：踩弹簧 / 蹦床起跳后，身体按这个时间表做动作（秒，从起跳算起）：
+    // [0, T_STRETCH] 伸展蹬地 -> [T_STRETCH, T_OPEN] 团身翻腾（弹簧 1 周、蹦床 2 周）-> [T_OPEN, T_END] 张开成大字“亮相”并停顿 -> 之后手臂舒展着飘下来
+    public static final double[] TRICK_STRETCH = {0.12, 0.14};
+    public static final double[] TRICK_OPEN = {0.62, 0.84};
+    public static final double[] TRICK_END = {1.0, 1.32};
+    public static final double[] TRICK_TURNS = {1, 2};
     // 暗红血铠：与赤焰飞龙并列的顶级道具（约 8000 分）。化作暗红光遁，沿途一切化作墨粉：怪物、黑洞、平台
     public static final double BLOOD_V = 2400;
     public static final double BLOOD_T = 7.7;

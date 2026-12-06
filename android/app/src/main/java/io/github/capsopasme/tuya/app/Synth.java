@@ -594,6 +594,32 @@ final class Synth {
                 edges(0.001, 0.08);
                 break;
             }
+            case Snd.BLINK: {
+                // 闪现·起：0.14 秒蓄力（嗡鸣越拉越高、气流往里吸）-> “滋啦”一记电弧 -> 空气被撕开、往上扫走的风 -> 一粒远去的钟琴
+                tone(SAW, 160, 1700, 0.15, 0.07, 0);
+                tone(SINE, 320, 3400, 0.15, 0.12, 0);
+                swell(0.15, 0.2, 500, 6500, 0, 0.9, 2.0);
+                noise(0.05, 0.5, 9000, 0.14);
+                tone(SQUARE, 3800, 420, 0.07, 0.06, 0.14);
+                swell(0.34, 0.26, 8000, 700, 0.15, 0.12, 1.1);
+                tone(SINE, 90, 40, 0.2, 0.3, 0.15);
+                bell(BELL_GLOCK, 1568, 0.6, 0.07, 0.2);
+                reverb(0.18, 0.8);
+                edges(0.002, 0.05);
+                break;
+            }
+            case Snd.BLINK_LAND: {
+                // 闪现·落：一记低沉的冲击（空气合拢）+ 高频的电流余声 + 钟琴与钢片琴的亮色三连音
+                tone(SINE, 150, 42, 0.3, 0.42, 0);
+                noise(0.1, 0.3, 5200, 0);
+                swell(0.4, 0.12, 6000, 1400, 0.01, 0.15, 1.0);
+                bell(BELL_GLOCK, 1318.51, 0.9, 0.2, 0.01);
+                bell(BELL_CELESTA, 1975.53, 0.9, 0.12, 0.06);
+                bell(BELL_CELESTA, 2637.02, 0.8, 0.08, 0.11);
+                reverb(0.22, 0.9);
+                edges(0.002, 0.06);
+                break;
+            }
             case Snd.ZAP:
                 // 雷电劈碎：很短的高频噼啪 + 一下方波下滑
                 noise(0.07, 0.34, 8000, 0);
@@ -738,6 +764,8 @@ final class Synth {
             case Snd.BLOOD_OUT:
             case Snd.BLOOD_END: return 7000;
             case Snd.BLOOD_BOLT: return 8500;
+            case Snd.BLINK:
+            case Snd.BLINK_LAND: return 9000;
             default: return 0;
         }
     }
@@ -759,6 +787,8 @@ final class Synth {
             case Snd.DARKWINGS: return 0.68;
             case Snd.CHEST:
             case Snd.BLOOD_BOLT: return 0.7;
+            case Snd.BLINK: return 0.6;
+            case Snd.BLINK_LAND: return 0.55;
             case Snd.WINGS:
             case Snd.CLOAK:
             case Snd.REVIVE: return 0.62;

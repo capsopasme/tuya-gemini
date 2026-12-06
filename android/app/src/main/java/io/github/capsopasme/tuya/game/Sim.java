@@ -18,11 +18,11 @@ import java.util.Locale;
  */
 public final class Sim {
     static final double DT = 1.0 / 120;
-    static final String[] STATES = {"normal", "propeller", "jetpack", "wings", "darkwings", "dead", "blackhole", "abducted", "fell", "gone", "dragon", "cloak", "octopus", "blood"};
+    static final String[] STATES = {"normal", "propeller", "jetpack", "wings", "darkwings", "dead", "blackhole", "abducted", "fell", "gone", "dragon", "cloak", "octopus", "blood", "blink"};
     static final String[] SND = {"jump", "spring", "tramp", "break", "shoot", "hit", "mdie", "stomp", "pickup", "prop", "jet", "wings",
             "darkwings", "darkflap", "flap", "smash", "fall", "hole", "abduct", "over", "click",
             "life", "revive", "luck", "dragon", "dragonflap", "fireball", "boom", "cloak", "whoosh", "octopus", "octojet",
-            "blood", "zap", "thunder", "chest", "curse", "doom", "crumble", "chest_plain", "blood_out", "blood_end", "blood_bolt"};
+            "blood", "zap", "thunder", "chest", "curse", "doom", "crumble", "chest_plain", "blood_out", "blood_end", "blood_bolt", "blink", "blink_land"};
 
     public static void main(String[] args) {
         if (args.length > 0 && args[0].equals("trace")) {
@@ -560,6 +560,102 @@ public final class Sim {
 
         // 章鱼怪：防御力比 UFO 弱（HP=2 < 3）；射死不触发飞行；侧面撞会死；踩头顶则继承章鱼之力，飞行约 2500 分
         octopusTests(fails);
+        blinkTests(fails);
+        trickTests(fails);
+    }
+
+    /** 踩翻 UFO：闪现一段 100~1000 分的随机距离，沿途怪物被劈碎，落点有护盾和高跳 */
+    static void blinkTests(List<String> fails) {
+        double lo = 1e9, hi = 0;
+        boolean seenBlink = false;
+        for (int seed = 60; seed < 90; seed++) {
+            Game g = bare(seed);
+            g.dd.x = 160;
+            g.dd.y = g.dd.prevY = 360;
+            g.dd.vy = 260;
+            Monster ufo = g.makeMonster(M_UFO, 160, 400);
+            ufo.vx = 0;
+            ufo.t = 0;
+            g.monsters.add(ufo);
+            Monster obstacle = g.makeMonster(M_BLOB, 160, 360 - 700);
+            obstacle.amp = 0;
+            g.monsters.add(obstacle);
+            int scoreBefore = g.score;
+            boolean entered = false, landed = false, obKilled = false;
+            double yStart = 0;
+            for (int i = 0; i < 120 * 4; i++) {
+                g.update(DT, 0);
+                g.nEvents = 0;
+                if (obstacle.dead) obKilled = true; // 死掉的怪物很快被回收，所以要边跑边看
+                if (!entered && g.dd.state == Hero.BLINK) {
+                    entered = true;
+                    yStart = g.blinkY0;
+                    if (!ufo.dead) fails.add("踩到 UFO 后它应该死掉");
+                }
+                if (entered && g.dd.state != Hero.BLINK) {
+                    landed = true;
+                    break;
+                }
+            }
+            if (!entered) {
+                fails.add("踩到 UFO 没有触发闪现（seed " + seed + "）");
+                continue;
+            }
+            seenBlink = true;
+            if (!landed) {
+                fails.add("闪现没有结束（seed " + seed + "）");
+                continue;
+            }
+            double dist = yStart - g.dd.y;
+            double pts = dist / 2;
+            lo = Math.min(lo, pts);
+            hi = Math.max(hi, pts);
+            if (!(pts >= C.BLINK_MIN - 5 && pts <= C.BLINK_MAX + 5)) fails.add("闪现距离应在 " + C.BLINK_MIN + "~" + C.BLINK_MAX + " 分内，实际 " + pts);
+            if (!(g.dd.shield > 0 && g.dd.shieldKind == Hero.SHIELD_BLINK)) fails.add("闪现落点应有护盾");
+            if (!(g.dd.vy < 0)) fails.add("闪现落点应接一次高跳，vy=" + g.dd.vy);
+            if (dist > 1400 && !obKilled) fails.add("闪现路上的怪物应被劈碎（seed " + seed + "）");
+            if (g.score < scoreBefore + (int) (pts * 0.9)) fails.add("闪现的高度应计入分数：" + g.score + " vs " + pts);
+        }
+        if (!seenBlink) return;
+        System.out.printf(Locale.ROOT, "闪现距离（30 次）：最近 %.0f 分，最远 %.0f 分%n", lo, hi);
+        if (hi - lo < 300) fails.add("闪现距离应该是随机的（范围太窄）：" + lo + "~" + hi);
+    }
+
+    /** 弹簧 / 蹦床：起跳后做体操动作（翻腾整数圈、团身 -> 展开），落地收势 */
+    static void trickTests(List<String> fails) {
+        for (int kind = 1; kind <= 2; kind++) {
+            Game g = bare(100 + kind);
+            g.dd.x = 160;
+            g.dd.y = g.dd.prevY = 400;
+            g.dd.vy = 0;
+            g.boost(kind == 1 ? Entities.I_SPRING : Entities.I_TRAMP);
+            if (g.dd.trick != kind) {
+                fails.add("弹簧 / 蹦床起跳应触发体操动作 " + kind + "，实际 " + g.dd.trick);
+                continue;
+            }
+            double maxTuck = 0, maxFlare = 0, maxRoll = 0, rollSum = 0, last = g.dd.roll;
+            boolean ended = false;
+            for (int i = 0; i < 120 * 3; i++) {
+                g.update(DT, 0);
+                g.nEvents = 0;
+                maxTuck = Math.max(maxTuck, g.dd.tuck);
+                maxFlare = Math.max(maxFlare, g.dd.flare);
+                double dr = g.dd.roll - last;
+                if (dr > Math.PI) dr -= 2 * Math.PI;
+                else if (dr < -Math.PI) dr += 2 * Math.PI;
+                rollSum += dr;
+                last = g.dd.roll;
+                if (g.dd.trick == 0) {
+                    ended = true;
+                    if (g.dd.state != Hero.NORMAL) break;
+                }
+            }
+            double turns = Math.abs(rollSum) / (2 * Math.PI);
+            if (!(maxTuck > 0.8)) fails.add("体操动作应有团身，最大 tuck=" + maxTuck);
+            if (!(maxFlare > 0.8)) fails.add("体操动作应有展开亮相，最大 flare=" + maxFlare);
+            if (!ended) fails.add("体操动作应在空中结束");
+            if (Math.abs(turns - C.TRICK_TURNS[kind - 1]) > 0.35) fails.add("体操动作翻腾圈数应约 " + C.TRICK_TURNS[kind - 1] + "，实际 " + turns);
+        }
     }
 
     /** 暗红血铠：与飞龙并列的顶级道具；雷电粉碎沿途的怪物、黑洞和平台；结束后落回来脚下还有路 */
@@ -908,8 +1004,30 @@ public final class Sim {
     static void octopusTests(List<String> fails) {
         Game g = bare(50);
         Monster octo = g.makeMonster(M_OCTO, 160, 300);
+        g.setOctoTier(octo, 2);
         Monster ufo = g.makeMonster(M_UFO, 200, 200);
         if (!(octo.hp > 0 && octo.hp < ufo.hp)) fails.add("章鱼怪血量应比 UFO 弱，实际 " + octo.hp + " vs " + ufo.hp);
+        // 档位越低：体型越小、血越薄、游得越慢
+        double[] sz = new double[3];
+        for (int t = 0; t < 3; t++) {
+            Monster mm = g.makeMonster(M_OCTO, 160, 300);
+            g.setOctoTier(mm, t);
+            sz[t] = mm.w;
+            if (Math.abs(mm.scale - C.OCTO_MON_SCALE[t]) > 1e-9 || Math.abs(mm.w - 60 * mm.scale) > 1e-9 || Math.abs(mm.h - 46 * mm.scale) > 1e-9)
+                fails.add("章鱼怪体型应随档位缩放（档位 " + t + "）");
+        }
+        if (!(sz[0] < sz[1] && sz[1] < sz[2]) || sz[2] != 60) fails.add("章鱼怪体型应随档位递增，最大一档保持原样：" + sz[0] + "," + sz[1] + "," + sz[2]);
+        if (!(C.OCTO_MON_HP[0] <= C.OCTO_MON_HP[1] && C.OCTO_MON_HP[1] <= C.OCTO_MON_HP[2] && C.OCTO_MON_HP[2] == 2)) fails.add("章鱼怪血量应随档位不降，最强一档保持 2");
+        if (!(C.OCTO_MON_SPEED[0] < C.OCTO_MON_SPEED[1] && C.OCTO_MON_SPEED[1] < C.OCTO_MON_SPEED[2])) fails.add("章鱼怪游速应随档位递增");
+        {
+            Monster weak = g.makeMonster(M_OCTO, 160, 300);
+            g.setOctoTier(weak, 0);
+            weak.vx = 0;
+            g.monsters.add(weak);
+            g.hitMonster(weak);
+            if (!weak.dead) fails.add("最低档章鱼怪应一枪毙命");
+            g.monsters.clear();
+        }
         // 枪击需要 2 发击杀，且不会触发章鱼之力
         octo.vx = 0;
         g.monsters.add(octo);
@@ -941,7 +1059,7 @@ public final class Sim {
             Monster stomp = g.makeMonster(M_OCTO, 160, 400);
             stomp.vx = 0;
             stomp.t = 0;
-            stomp.tier = tier;
+            g.setOctoTier(stomp, tier);
             g.monsters.add(stomp);
             Monster obstacle = g.makeMonster(M_BLOB, 160, 120);
             obstacle.amp = 0;

@@ -4,11 +4,14 @@ package io.github.capsopasme.tuya.game;
 public final class Hero {
     // 状态
     public static final int NORMAL = 0, PROPELLER = 1, JETPACK = 2, WINGS = 3, DARKWINGS = 4,
-            DEAD = 5, BLACKHOLE = 6, ABDUCTED = 7, FELL = 8, GONE = 9, DRAGON = 10, CLOAK = 11, OCTOPUS = 12, BLOOD = 13;
+            DEAD = 5, BLACKHOLE = 6, ABDUCTED = 7, FELL = 8, GONE = 9, DRAGON = 10, CLOAK = 11, OCTOPUS = 12, BLOOD = 13,
+            BLINK = 14; // 闪现：踩到 UFO，先蓄力再以极快的速度冲向上方的落点（途中看不到本体）
     // 慢落的颜色
     public static final int GL_GOLD = 0, GL_DARK = 1, GL_SKY = 2, GL_FIRE = 3, GL_LIFE = 4, GL_MOON = 5, GL_OCTO = 6, GL_BLOOD = 7;
     // 护盾的颜色
-    public static final int SHIELD_GOLD = 0, SHIELD_DARK = 1, SHIELD_LIFE = 2, SHIELD_FIRE = 3, SHIELD_MOON = 4, SHIELD_OCTO = 5, SHIELD_BLOOD = 6;
+    public static final int SHIELD_GOLD = 0, SHIELD_DARK = 1, SHIELD_LIFE = 2, SHIELD_FIRE = 3, SHIELD_MOON = 4, SHIELD_OCTO = 5, SHIELD_BLOOD = 6, SHIELD_BLINK = 7;
+    // 体操动作的种类（落在弹簧 / 蹦床上起跳后）
+    public static final int TRICK_NONE = 0, TRICK_SPRING = 1, TRICK_TRAMP = 2;
 
     public static boolean flying(int st) {
         return (st >= PROPELLER && st <= DARKWINGS) || st == DRAGON || st == CLOAK || st == OCTOPUS || st == BLOOD;
@@ -40,6 +43,11 @@ public final class Hero {
     /** 章鱼之力的档位（0 青绿 / 1 紫 / 2 珊瑚红），决定速度、时长和颜色 */
     public int octoTier = 2;
     public double sx, sy, tx, ty, t;
+    /** 体操动作：种类 / 起跳后的秒数 / 团身程度（0 展开 → 1 抱成一团）/ 张开程度（0 自然 → 1 大字亮相）/ 翻腾方向 */
+    public int trick = TRICK_NONE;
+    public double trickT, tuck, flare;
+    /** 闪现这一次的距离（分） */
+    public double blinkPts;
 
     public void reset() {
         x = y = prevY = vx = vy = px = py = 0;
@@ -60,6 +68,8 @@ public final class Hero {
         glideCol = GL_GOLD;
         octoTier = 2;
         sx = sy = tx = ty = t = 0;
+        trick = TRICK_NONE;
+        trickT = tuck = flare = blinkPts = 0;
     }
 
     public void copyFrom(Hero o) {
@@ -70,6 +80,7 @@ public final class Hero {
         shield = o.shield; shieldKind = o.shieldKind; lean = o.lean; leanV = o.leanV; leanAir = o.leanAir;
         roll = o.roll; rollV = o.rollV; spinDir = o.spinDir; axis = o.axis; glide = o.glide;
         glideK = o.glideK; fallK = o.fallK; glideCol = o.glideCol; octoTier = o.octoTier; sx = o.sx; sy = o.sy; tx = o.tx; ty = o.ty; t = o.t;
+        trick = o.trick; trickT = o.trickT; tuck = o.tuck; flare = o.flare; blinkPts = o.blinkPts;
     }
 
     /** 菜单里用的假小海星：没有物理，用落地后的衰减余弦模拟肚子的 duang duang */
@@ -95,5 +106,7 @@ public final class Hero {
         roll = 0;
         leanAir = 1;
         shield = 0;
+        trick = TRICK_NONE;
+        trickT = tuck = flare = 0;
     }
 }

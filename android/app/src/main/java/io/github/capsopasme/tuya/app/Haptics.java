@@ -196,6 +196,9 @@ final class Haptics {
         cues[Snd.BLOOD_OUT] = bloodOut();
         cues[Snd.BLOOD_END] = bloodEnd();
         cues[Snd.BLOOD_BOLT] = bloodBolt();
+        // 闪现：起 = 越来越紧的蓄力（渐强）+ 一记最脆的“滋啦”；落 = 一记沉的冲击 + 短短的余震
+        cues[Snd.BLINK] = new Cue(4, 0, NONE, 45, 70, 30, 130, 22, 200, 14, 0, 30, 255, 22, 0, 18, 110);
+        cues[Snd.BLINK_LAND] = new Cue(4, 0, HEAVY, 45, 255, 30, 0, 22, 150, 30, 0, 16, 90);
         cues[Snd.CHEST] = new Cue(4, 0, NONE, 16, 200, 60, 0, 12, 120, 40, 0, 12, 140, 40, 0, 12, 160, 40, 0, 16, 190);
         cues[Snd.CHEST_PLAIN] = new Cue(2, 0, NONE, 16, 170, 70, 0, 14, 120);
         cues[Snd.CURSE] = new Cue(4, 0, HEAVY, 70, 255, 50, 0, 60, 200, 70, 0, 60, 140, 80, 0, 50, 90);

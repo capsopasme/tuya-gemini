@@ -107,6 +107,9 @@ public final class HeroArt {
         g.legs[0][1] = FOOT_Y;
         g.legs[1][0] = fx;
         g.legs[1][1] = FOOT_Y;
+        // 体操动作：直体（tk < 0，双臂过头、双腿并拢）/ 团身（tk > 0，四肢收向身体、膝盖抱到胸前）/ 亮相（fl > 0，五肢向外舒展成“大”字）
+        float tk = (float) d.tuck, fl = (float) d.flare;
+        if (tk != 0 || fl != 0) acro(g, tk, fl, by, sxA, syB);
         g.st = st;
         g.vy = vy;
         g.L = L;
@@ -119,6 +122,43 @@ public final class HeroArt {
         g.pose = pose;
         g.shootK = shootK;
         g.aim = aim;
+    }
+
+    /** 体操姿态：直接改写 geom 里五个肢尖的位置（2D / 3D / 残影共用），见 geom() 里的调用 */
+    private static void acro(Geom g, float tk, float fl, float by, float sxA, float syB) {
+        if (tk > 0) {
+            // 团身：头收向胸口，两臂向内弯、紧贴身体，两腿弯起（脚抬到肚子下面）
+            g.top[0] *= 1 - 0.3f * tk;
+            g.top[1] = by + (g.top[1] - by) * (1 - 0.42f * tk);
+            for (int i = 0; i < 2; i++) {
+                g.sides[i][0] *= 1 - 0.5f * tk;
+                g.sides[i][1] = by + (g.sides[i][1] - by) * (1 - 0.45f * tk) + 4 * tk;
+                g.legs[i][0] *= 1 - 0.28f * tk;
+                g.legs[i][1] = lerp(g.legs[i][1], by + 7 * syB, 0.82f * tk);
+            }
+        } else if (tk < 0) {
+            // 直体：双臂高举过头顶，双腿并拢，拉成一支笔
+            float k = -tk;
+            for (int i = 0; i < 2; i++) {
+                int s = i == 0 ? -1 : 1;
+                g.sides[i][0] = lerp(g.sides[i][0], s * ARM_LEN * 0.55f * sxA, k);
+                g.sides[i][1] = lerp(g.sides[i][1], by - ARM_LEN * 0.94f * syB, k);
+                g.legs[i][0] *= 1 - 0.72f * k;
+            }
+            g.top[1] = by + (g.top[1] - by) * (1 + 0.06f * k);
+        }
+        if (fl > 0) {
+            // 亮相：五肢呈星形展开，手臂平举略上扬、两腿大幅分开，头顶得更高
+            g.top[0] *= 1 - fl;
+            g.top[1] = by + (g.top[1] - by) * (1 + 0.14f * fl);
+            for (int i = 0; i < 2; i++) {
+                int s = i == 0 ? -1 : 1;
+                g.sides[i][0] = lerp(g.sides[i][0], s * ARM_LEN * 1.14f * sxA, fl);
+                g.sides[i][1] = lerp(g.sides[i][1], by - ARM_LEN * 0.4f * syB, fl);
+                g.legs[i][0] = lerp(g.legs[i][0], s * ARM_LEN * 0.92f * sxA, fl);
+                g.legs[i][1] = lerp(g.legs[i][1], by + ARM_LEN * 0.78f * syB, fl);
+            }
+        }
     }
 
     /** 整个身体的路径：五条根粗尖细的胖手臂（一串渐变半径的圆叠出来）+ 中心圆盘 */
@@ -219,9 +259,9 @@ public final class HeroArt {
     // ---------- 静态路径与渐变缓存 ----------
     private RadialGradient wingGlowGold, wingGlowDark;
     private final RadialGradient[] octoGlowT = new RadialGradient[3], octoCrownGradT = new RadialGradient[3], octoJetT = new RadialGradient[3];
-    private final RadialGradient[] shieldGrad = new RadialGradient[7];
-    private static final int[] SHIELD_EDGE = {0x73ffe278, 0x73a050ff, 0x80ff6e96, 0x80ff6a2a, 0x80a8d0ff, 0x8046e6d8, 0x8c9a0c20};
-    private static final int[] SHIELD_DASH = {0xe6f0be32, 0xf2be82ff, 0xf2ff7aa0, 0xf2ffb04a, 0xf2e8f4ff, 0xf27ef7ee, 0xf2d02a44};
+    private final RadialGradient[] shieldGrad = new RadialGradient[8];
+    private static final int[] SHIELD_EDGE = {0x73ffe278, 0x73a050ff, 0x80ff6e96, 0x80ff6a2a, 0x80a8d0ff, 0x8046e6d8, 0x8c9a0c20, 0x8c7df9ff};
+    private static final int[] SHIELD_DASH = {0xe6f0be32, 0xf2be82ff, 0xf2ff7aa0, 0xf2ffb04a, 0xf2e8f4ff, 0xf27ef7ee, 0xf2d02a44, 0xf2d8ffff};
     private static Path darkWingRing, darkWingTicks, shieldDashPath, octoCapPath, propCapPath, deadStarPath;
 
     private static void initStaticPaths() {

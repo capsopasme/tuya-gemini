@@ -246,11 +246,30 @@ public final class Scene {
         hero.drawAt(d, x, y, v.s);
     }
 
+    private float blinkCam;
+    private double blinkY0;
+
+    private double blinkStartY(Hero d) {
+        return blinkY0;
+    }
+
     void doodler(Hero d, float a) {
         // 披上血铠的“聚气”阶段小海星还在（心跳、被粉末裹住），墨爆之后才变成彗星
         boolean gather = d.state == Hero.BLOOD && d.stateT < C.BLOOD_BURST;
         if (d.state == Hero.GONE || (Hero.comet(d.state) && !gather)) return;
         float x = ix(d.px, d.x, a), y = ix(d.py, d.y, a);
+        if (d.state == Hero.BLINK) {
+            // 闪现：先是蓄力（小海星还在，光环往身上收）；冲出去之后本体化作一道光，只画光带
+            float cam = blinkCam;
+            float top = cam - 120, bot = cam + v.H + 120;
+            if (d.stateT < C.BLINK_CHARGE) {
+                heroAt(d, x, y);
+                BlinkArt.charge(pen, x, y - 24, clamp((float) (d.stateT / C.BLINK_CHARGE), 0, 1), (float) clock, top);
+            } else {
+                BlinkArt.lane(pen, (float) d.x, (float) (blinkStartY(d) - 24), x, y - 24, 26, 1, 7.3f, (float) clock, top, bot, true);
+            }
+            return;
+        }
         heroAt(d, x, y);
         if (d.state != Hero.BLACKHOLE && d.state != Hero.ABDUCTED) {
             // 走到屏幕边缘时另一侧也画一份（飞翼张开或章鱼触手伸展时边距跟着放大）
@@ -298,7 +317,7 @@ public final class Scene {
             } else if (k == Fx.DUST) {
                 float pad = (float) f.R + 20;
                 if (fy < top - pad || fy > bot + pad) continue;
-            } else if (k == Fx.BOLT || k == Fx.INKBOLT) {
+            } else if (k == Fx.BOLT || k == Fx.INKBOLT || k == Fx.LANE) {
                 float y1 = (float) f.a1;
                 if (Math.max(fy, y1) < top - 40 || Math.min(fy, y1) > bot + 40) continue;
             } else {
@@ -367,10 +386,18 @@ public final class Scene {
                 }
                 case Fx.GHOST:
                     p.ga = 1;
-                    if (f.d.state == Hero.NORMAL || Hero.flying(f.d.state)) hero.ghost(f.d, fx, fy, al * 0.42f, f.col);
+                    if (f.d.state == Hero.NORMAL || Hero.flying(f.d.state) || f.d.state == Hero.BLINK) hero.ghost(f.d, fx, fy, al * (f.d.state == Hero.BLINK ? 0.55f : 0.42f), f.col);
                     break;
                 case Fx.FEATHER:
                     sprites.feather(c, f.dark, fx, fy, (float) f.r, deg((float) f.rot), Math.min(1, al * 2), p.bmp);
+                    break;
+                case Fx.LANE:
+                    p.ga = 1;
+                    BlinkArt.lane(p, fx, fy, (float) f.a0, (float) f.a1, (float) f.w * (0.3f + 0.7f * al), al * al, (float) f.ph, (float) clock, top, bot, false);
+                    break;
+                case Fx.VORT:
+                case Fx.VORTF:
+                    Vortex3D.draw(p, f, k == Fx.VORTF, (float) clock);
                     break;
                 case Fx.SPIRAL: {
                     float e = 1 - (float) Math.pow(1 - Math.min(1, u * 1.5f), 3);
@@ -433,7 +460,9 @@ public final class Scene {
                     // 闪电：亮一下就消失，中间噼啪闪两下
                     p.ga = 1;
                     float fl = 0.65f + 0.35f * Bolt.hash((float) f.ph, (float) Math.floor(clock * 30));
-                    Bolt.blood(p, fx, fy, (float) f.a0, (float) f.a1, (float) f.w * (0.55f + 0.45f * al), Math.min(1, al * 1.6f) * fl,
+                    if (f.col != 0) Bolt.draw(p, fx, fy, (float) f.a0, (float) f.a1, (float) f.w * (0.55f + 0.45f * al), Math.min(1, al * 1.6f) * fl,
+                            (float) f.ph, (float) clock, BlinkArt.DEEP, BlinkArt.CYAN, BlinkArt.WHITE);
+                    else Bolt.blood(p, fx, fy, (float) f.a0, (float) f.a1, (float) f.w * (0.55f + 0.45f * al), Math.min(1, al * 1.6f) * fl,
                             (float) f.ph, (float) clock);
                     break;
                 }
@@ -1080,6 +1109,8 @@ public final class Scene {
         p.ga = 1;
         float a = clamp(alpha, 0, 1);
         float cam = ix(g.pCam, g.camY, a);
+        blinkCam = cam;
+        blinkY0 = g.blinkY0;
         camLerp = cam - (float) g.camY;
         fxFrozen = frozen;
         float sh = frozen ? 0 : (float) g.shake;
