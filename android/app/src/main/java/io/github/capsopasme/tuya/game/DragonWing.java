@@ -98,4 +98,19 @@ public final class DragonWing {
             o[O_SC + 2 * i + 1] = my + (ty - my) * k;
         }
     }
+
+    /** 仅求解前两根指骨翼尖的位置（写进 out4[0..3]），供光弧拖尾使用，跳过后两指与翅缘凹口 */
+    public static void solveTips2(float ph, float[] out4) {
+        seg(EL[0], EL[1], ph, 0, 1f);
+        float ex = exx, ey = exy;
+        seg(WR[0] - EL[0], WR[1] - EL[1], ph, 0.45f, 1.05f);
+        float wx = ex + exx, wy = ey + exy;
+        float up = (flap(ph - 0.5f) + 1) * 0.5f;
+        float lenK = 1 - 0.14f * up;
+        for (int i = 0; i < 2; i++) {
+            seg((TIPS[i][0] - WR[0]) * lenK, (TIPS[i][1] - WR[1]) * lenK, ph, 0.95f + 0.1f * i, 1.28f);
+            out4[2 * i] = wx + exx;
+            out4[2 * i + 1] = wy + exy;
+        }
+    }
 }

@@ -494,11 +494,39 @@ public final class Game {
     }
 
     // ---------- 主循环 ----------
-    /** 渲染插值用：每个固定步长开始前记下上一步的位置 */
-    public void snapshot() {
+    private static final double STEP = 1.0 / 120;
+    private static final double EASE_6 = 1 - Math.exp(-6 * STEP);
+    private static final double EASE_8 = 1 - Math.exp(-8 * STEP);
+    private static final double EASE_9 = 1 - Math.exp(-9 * STEP);
+    private static final double EASE_12 = 1 - Math.exp(-12 * STEP);
+    private static final double EASE_14 = 1 - Math.exp(-14 * STEP);
+    private static final double EASE_16 = 1 - Math.exp(-16 * STEP);
+    private static final double EASE_18 = 1 - Math.exp(-18 * STEP);
+    private static final double EASE_22 = 1 - Math.exp(-22 * STEP);
+    private static final double EASE_26 = 1 - Math.exp(-26 * STEP);
+    private static final double EASE_30 = 1 - Math.exp(-30 * STEP);
+    private static final double EASE_CAM = 1 - Math.exp(-C.CAM_K * STEP);
+    private static final double EASE_DCAM = 1 - Math.exp(-C.DRAGON_CAM_K * STEP);
+    private static final double EXP_6 = Math.exp(-6 * STEP);
+    private static final double EXP_12 = Math.exp(-12 * STEP);
+    private static final double EXP_13 = Math.exp(-13 * STEP);
+    private static final double EXP_22 = Math.exp(-22 * STEP);
+    private static final double EXP_FX_35 = Math.exp(-3.5 * STEP);
+    private static final double EXP_FX_25 = Math.exp(-2.5 * STEP);
+    private static final double EXP_FX_24 = Math.exp(-2.4 * STEP);
+    private static final double EXP_FX_3 = Math.exp(-3 * STEP);
+    private static final double EXP_FX_16 = Math.exp(-1.6 * STEP);
+    private static final double EXP_FX_12 = Math.exp(-1.2 * STEP);
+
+    /** 物理步开始前记录镜头上一帧位置（用于粒子相对镜头的增量） */
+    public void snapshotPhysics() {
+        pCam = camY;
+    }
+
+    /** 渲染插值用：记下当前这一步开始前主角和实体的位置 */
+    public void snapshotRender() {
         dd.px = dd.x;
         dd.py = dd.y;
-        pCam = camY;
         for (int i = 0; i < platforms.size(); i++) platforms.get(i).px = platforms.get(i).x;
         for (int i = 0; i < monsters.size(); i++) {
             Monster m = monsters.get(i);
@@ -512,13 +540,24 @@ public final class Game {
         }
     }
 
+    /** 渲染插值用：每个固定步长开始前记下上一步的位置 */
+    public void snapshot() {
+        snapshotPhysics();
+        snapshotRender();
+    }
+
     public void update(double dt, double axis) {
+        update(dt, axis, true);
+    }
+
+    public void update(double dt, double axis, boolean renderSnap) {
         if (phase == OVER) return;
-        snapshot();
+        snapshotPhysics();
+        if (renderSnap) snapshotRender();
         if (hitStop > 0) {
             hitStop -= dt;
             comboT += dt;
-            shake = shake > 0.05 ? shake * Math.exp(-6 * dt) : 0;
+            shake = shake > 0.05 ? shake * (dt == STEP ? EXP_6 : Math.exp(-6 * dt)) : 0;
             return;
         }
         dt *= flowRate(dt);
@@ -563,6 +602,21 @@ public final class Game {
     }
 
     private static double ease(double rate, double dt) {
+        if (dt == STEP) {
+            int r = (int) rate;
+            if (r == rate) {
+                switch (r) {
+                    case 6: return EASE_6;
+                    case 8: return EASE_8;
+                    case 12: return EASE_12;
+                    case 14: return EASE_14;
+                    case 16: return EASE_16;
+                    case 18: return EASE_18;
+                    case 22: return EASE_22;
+                    case 26: return EASE_26;
+                }
+            }
+        }
         return 1 - Math.exp(-rate * dt);
     }
 
@@ -616,7 +670,7 @@ public final class Game {
         if (st == BLOOD && d.stateT < C.BLOOD_BURST) {
             // 入魔：披甲聚气时整个人定在半空（方向键不管用，原来的冲劲迅速卸掉），暗红能量正好聚在身上、不会和人分开
             axis = 0;
-            d.vx *= Math.exp(-22 * dt);
+            d.vx *= dt == STEP ? EXP_22 : Math.exp(-22 * dt);
         }
         d.axis = axis;
         trickStep(dt, st);
@@ -801,7 +855,7 @@ public final class Game {
         if (alive) {
             boolean dr = d.state == DRAGON || d.state == BLOOD;
             double target = d.y - H * (dr ? C.DRAGON_CAM_FRAC : C.CAM_FRAC);
-            if (target < camY) camY += (target - camY) * (1 - Math.exp(-(dr ? C.DRAGON_CAM_K : C.CAM_K) * dt));
+            if (target < camY) camY += (target - camY) * (dt == STEP ? (dr ? EASE_DCAM : EASE_CAM) : (1 - Math.exp(-(dr ? C.DRAGON_CAM_K : C.CAM_K) * dt)));
             double topLimit = d.y - H * C.CAM_TOP;
             if (topLimit < camY) camY = topLimit;
             maxH = Math.max(maxH, startY - d.y);
@@ -842,11 +896,11 @@ public final class Game {
         }
         d.leanV += (LEAN_K * (target - d.lean) - LEAN_C * d.leanV) * dt;
         d.lean = clamp(d.lean + d.leanV * dt, -0.8, 0.8);
-        d.leanAir += (airT - d.leanAir) * (1 - Math.exp(-(airT > d.leanAir ? 9 : 30) * dt));
+        d.leanAir += (airT - d.leanAir) * (dt == STEP ? (airT > d.leanAir ? EASE_9 : EASE_30) : (1 - Math.exp(-(airT > d.leanAir ? 9 : 30) * dt)));
 
         if (st == DARKWINGS) {
             double ramp = clamp(d.stateT / 0.35, 0, 1);
-            d.rollV += (C.DARK_SPIN * d.spinDir * ramp - d.rollV) * (1 - Math.exp(-6 * dt));
+            d.rollV += (C.DARK_SPIN * d.spinDir * ramp - d.rollV) * (dt == STEP ? EASE_6 : (1 - Math.exp(-6 * dt)));
             d.roll += d.rollV * dt;
         } else if (d.trick == TRICK_NONE && (d.roll != 0 || d.rollV != 0)) {
             double tgt = Math.round((d.roll + d.rollV * 0.2) / TAU) * TAU;
@@ -3064,7 +3118,7 @@ public final class Game {
     void blinkStep(double dt) {
         Hero d = dd;
         double t = d.stateT;
-        d.vx *= Math.exp(-12 * dt);
+        d.vx *= dt == STEP ? EXP_12 : Math.exp(-12 * dt);
         d.x += d.vx * dt;
         if (t < C.BLINK_CHARGE) {
             // 蓄力：轻轻下沉一点点再定住，像弹弓被拉满
@@ -3510,10 +3564,14 @@ public final class Game {
         }
     }
 
+    private double lastFxDt = -1;
+    private double fxExpPuffX, fxExpPuffY, fxExpFeather, fxExpInk, fxExpAsh, fxExpFire;
+    private double lastDrag = Double.NaN, lastDragDt = -1, lastDragExp;
+
     /** 平台移动、怪物、子弹、碎片等不涉及小海星的更新 */
     void stepWorld(double dt) {
         meltStep(dt);
-        shake = shake > 0.05 ? shake * Math.exp(-13 * dt) : 0;
+        shake = shake > 0.05 ? shake * (dt == STEP ? EXP_13 : Math.exp(-13 * dt)) : 0;
         flash = flash > 0.004 ? Math.max(0, flash - dt * 2.4) : 0;
         double bottom = camY + H;
 
@@ -3656,6 +3714,24 @@ public final class Game {
         // 特效：原地压缩（保持顺序），过期的放回对象池
         int w = 0, nd = 0, na = 0;
         double camD = camY - pCam; // 这一步镜头往上走了多少（负数）：灰烬、雷电“挂在屏幕上”要跟着走
+        if (dt != lastFxDt && !fx.isEmpty()) {
+            lastFxDt = dt;
+            if (dt == STEP) {
+                fxExpPuffX = EXP_FX_35;
+                fxExpPuffY = EXP_FX_25;
+                fxExpFeather = EXP_FX_24;
+                fxExpInk = EXP_FX_3;
+                fxExpAsh = EXP_FX_16;
+                fxExpFire = EXP_FX_12;
+            } else {
+                fxExpPuffX = Math.exp(-3.5 * dt);
+                fxExpPuffY = Math.exp(-2.5 * dt);
+                fxExpFeather = Math.exp(-2.4 * dt);
+                fxExpInk = Math.exp(-3 * dt);
+                fxExpAsh = Math.exp(-1.6 * dt);
+                fxExpFire = Math.exp(-1.2 * dt);
+            }
+        }
         for (int i = 0, n = fx.size(); i < n; i++) {
             Fx f = fx.get(i);
             boolean alive = true;
@@ -3665,8 +3741,8 @@ public final class Game {
                 f.life -= dt;
                 switch (f.k) {
                     case Fx.PUFF:
-                        f.vx *= Math.exp(-3.5 * dt);
-                        f.vy *= Math.exp(-2.5 * dt);
+                        f.vx *= fxExpPuffX;
+                        f.vy *= fxExpPuffY;
                         f.x += f.vx * dt;
                         f.y += f.vy * dt;
                         break;
@@ -3675,11 +3751,21 @@ public final class Game {
                         break;
                     case Fx.SHOCK:
                     case Fx.INKRING:
-                        f.vr *= Math.exp(-f.drag * dt);
+                        if (f.drag != lastDrag || dt != lastDragDt) {
+                            lastDrag = f.drag;
+                            lastDragDt = dt;
+                            lastDragExp = Math.exp(-f.drag * dt);
+                        }
+                        f.vr *= lastDragExp;
                         f.r += f.vr * dt;
                         break;
                     case Fx.PART: {
-                        double dd0 = Math.exp(-f.drag * dt);
+                        if (f.drag != lastDrag || dt != lastDragDt) {
+                            lastDrag = f.drag;
+                            lastDragDt = dt;
+                            lastDragExp = Math.exp(-f.drag * dt);
+                        }
+                        double dd0 = lastDragExp;
                         f.vx *= dd0;
                         f.vy = f.vy * dd0 + f.g * dt;
                         f.x += f.vx * dt;
@@ -3688,17 +3774,18 @@ public final class Game {
                         break;
                     }
                     case Fx.FEATHER: {
-                        double dd0 = Math.exp(-2.4 * dt);
+                        double dd0 = fxExpFeather;
                         f.vx *= dd0;
                         f.vy = 45 + (f.vy - 45) * dd0;
                         f.ph += f.w * dt;
-                        f.x += (f.vx + Math.sin(f.ph) * 26) * dt;
+                        double s = Math.sin(f.ph);
+                        f.x += (f.vx + s * 26) * dt;
                         f.y += f.vy * dt;
-                        f.rot = f.rot0 + Math.sin(f.ph) * 0.7;
+                        f.rot = f.rot0 + s * 0.7;
                         break;
                     }
                     case Fx.INK: {
-                        double dd0 = Math.exp(-3 * dt);
+                        double dd0 = fxExpInk;
                         f.vx *= dd0;
                         f.vy *= dd0;
                         f.x += f.vx * dt;
@@ -3712,7 +3799,7 @@ public final class Game {
                     case Fx.ASH:
                         // 灰烬：先被甩开的速度很快卸掉，然后左右飘着慢慢往下落；镜头冲得再快，远处的灰也只是缓缓地落
                         f.ph += f.w * dt;
-                        f.vx *= Math.exp(-1.6 * dt);
+                        f.vx *= fxExpAsh;
                         f.x += (f.vx + Math.sin(f.ph) * f.size) * dt;
                         f.y += f.vy * dt + camD * f.g;
                         f.rot += f.vr * dt;
@@ -3728,7 +3815,7 @@ public final class Game {
                         break;
                     case Fx.FIRE:
                     case Fx.STREAK:
-                        f.vy *= Math.exp(-1.2 * dt);
+                        f.vy *= fxExpFire;
                         f.x += f.vx * dt;
                         f.y += f.vy * dt;
                         break;

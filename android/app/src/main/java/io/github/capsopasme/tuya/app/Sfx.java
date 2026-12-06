@@ -86,6 +86,14 @@ final class Sfx {
         }
     }
 
+    void pause() {
+        pool.autoPause();
+    }
+
+    void resume() {
+        pool.autoResume();
+    }
+
     void release() {
         pool.release();
     }

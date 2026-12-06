@@ -32,6 +32,26 @@ public final class Pen {
     public static final Typeface NORMAL = Typeface.DEFAULT;
     public static final Typeface BLACK = Typeface.create(Typeface.DEFAULT, 900, false);
 
+    private int fillCol;
+    private boolean fillSet;
+    private int strokeCol;
+    private boolean strokeColSet;
+    private float strokeW = -1;
+    private Paint.Cap strokeCap = Paint.Cap.ROUND;
+    private Shader shadeShader;
+    private int shadeAlpha = -1;
+    private int bmpAlpha = 255;
+    private int textCol;
+    private boolean textColSet;
+    private float textSize = -1;
+    private Paint.Align textAlign;
+    private Typeface textTf = BOLD;
+    private int textStrokeCol;
+    private boolean textStrokeColSet;
+    private float textStrokeSize = -1, textStrokeW = -1;
+    private Paint.Align textStrokeAlign;
+    private Typeface textStrokeTf = BOLD;
+
     public Pen() {
         fill.setStyle(Paint.Style.FILL);
         stroke.setStyle(Paint.Style.STROKE);
@@ -43,6 +63,107 @@ public final class Pen {
         textStroke.setStyle(Paint.Style.STROKE);
         textStroke.setStrokeJoin(Paint.Join.ROUND);
         textStroke.setTypeface(BOLD);
+    }
+
+    private void prepFill(int c) {
+        if (!fillSet || fillCol != c) {
+            fillSet = true;
+            fillCol = c;
+            fill.setColor(c);
+        }
+    }
+
+    public void setStrokeColor(int c) {
+        if (!strokeColSet || strokeCol != c) {
+            strokeColSet = true;
+            strokeCol = c;
+            stroke.setColor(c);
+        }
+    }
+
+    public void setStrokeWidth(float w) {
+        if (w != strokeW) {
+            strokeW = w;
+            stroke.setStrokeWidth(w);
+        }
+    }
+
+    public void setStroke(int c, float w) {
+        setStrokeColor(c);
+        setStrokeWidth(w);
+    }
+
+    public void setStrokeCap(Paint.Cap cap) {
+        if (strokeCap != cap) {
+            strokeCap = cap;
+            stroke.setStrokeCap(cap);
+        }
+    }
+
+    public void setShade(Shader s, int a) {
+        if (shadeShader != s) {
+            shadeShader = s;
+            shade.setShader(s);
+        }
+        if (shadeAlpha != a) {
+            shadeAlpha = a;
+            shade.setAlpha(a);
+        }
+    }
+
+    public void setBmpAlpha(int a) {
+        if (bmpAlpha != a) {
+            bmpAlpha = a;
+            bmp.setAlpha(a);
+        }
+    }
+
+    private void prepTextFont(float size, Typeface tf) {
+        if (tf != textTf) {
+            textTf = tf;
+            text.setTypeface(tf);
+        }
+        if (size != textSize) {
+            textSize = size;
+            text.setTextSize(size);
+        }
+    }
+
+    private void prepText(int c, float size, Paint.Align align, Typeface tf) {
+        prepTextFont(size, tf);
+        if (align != textAlign) {
+            textAlign = align;
+            text.setTextAlign(align);
+        }
+        if (!textColSet || textCol != c) {
+            textColSet = true;
+            textCol = c;
+            text.setColor(c);
+        }
+    }
+
+    private void prepTextStroke(int c, float size, float lw, Paint.Align align, Typeface tf) {
+        if (tf != textStrokeTf) {
+            textStrokeTf = tf;
+            textStroke.setTypeface(tf);
+        }
+        if (size != textStrokeSize) {
+            textStrokeSize = size;
+            textStroke.setTextSize(size);
+        }
+        if (lw != textStrokeW) {
+            textStrokeW = lw;
+            textStroke.setStrokeWidth(lw);
+        }
+        if (align != textStrokeAlign) {
+            textStrokeAlign = align;
+            textStroke.setTextAlign(align);
+        }
+        if (!textStrokeColSet || textStrokeCol != c) {
+            textStrokeColSet = true;
+            textStrokeCol = c;
+            textStroke.setColor(c);
+        }
     }
 
     /** 0xAARRGGBB 的透明度再乘上 k（和全局透明度） */
@@ -88,13 +209,12 @@ public final class Pen {
 
     // ---------- 绘制 ----------
     public void fill(Path p, int argb) {
-        fill.setColor(mul(argb, 1));
+        prepFill(mul(argb, 1));
         c.drawPath(p, fill);
     }
 
     public void stroke(Path p, int argb, float w) {
-        stroke.setColor(mul(argb, 1));
-        stroke.setStrokeWidth(w);
+        setStroke(mul(argb, 1), w);
         c.drawPath(p, stroke);
     }
 
@@ -105,19 +225,17 @@ public final class Pen {
     }
 
     public void fillShader(Path p, Shader s, float alpha) {
-        shade.setShader(s);
-        shade.setAlpha(clamp255(alpha * ga));
+        setShade(s, clamp255(alpha * ga));
         c.drawPath(p, shade);
     }
 
     public void circle(float x, float y, float r, int argb) {
-        fill.setColor(mul(argb, 1));
+        prepFill(mul(argb, 1));
         c.drawCircle(x, y, r, fill);
     }
 
     public void circleStroke(float x, float y, float r, int argb, float w) {
-        stroke.setColor(mul(argb, 1));
-        stroke.setStrokeWidth(w);
+        setStroke(mul(argb, 1), w);
         c.drawCircle(x, y, r, stroke);
     }
 
@@ -127,21 +245,56 @@ public final class Pen {
     }
 
     public void circleShader(float x, float y, float r, Shader s, float alpha) {
-        shade.setShader(s);
-        shade.setAlpha(clamp255(alpha * ga));
+        setShade(s, clamp255(alpha * ga));
         c.drawCircle(x, y, r, shade);
+    }
+
+    /** 不改渐变局部矩阵，通过 Canvas 变换把单位圆渐变放到 (x, y, r)，避免重建原生 SkShader */
+    public void glowCircle(float x, float y, float r, Shader s, float alpha) {
+        int a = clamp255(alpha * ga);
+        if (a == 0 || r <= 0) return;
+        setShade(s, a);
+        c.save();
+        c.translate(x, y);
+        c.scale(r, r);
+        c.drawCircle(0, 0, 1, shade);
+        c.restore();
+    }
+
+    /** 不改渐变局部矩阵，通过 Canvas 变换把单位圆渐变拉伸为椭圆 (cx, cy, rx, ry) */
+    public void glowOval(float cx, float cy, float rx, float ry, Shader s, float alpha) {
+        int a = clamp255(alpha * ga);
+        if (a == 0 || rx <= 0 || ry <= 0) return;
+        setShade(s, a);
+        c.save();
+        c.translate(cx, cy);
+        c.scale(rx, ry);
+        c.drawCircle(0, 0, 1, shade);
+        c.restore();
+    }
+
+    /** 同 glowOval，额外绕中心旋转 deg 度 */
+    public void glowOvalRot(float cx, float cy, float rx, float ry, float deg, Shader s, float alpha) {
+        int a = clamp255(alpha * ga);
+        if (a == 0 || rx <= 0 || ry <= 0) return;
+        setShade(s, a);
+        c.save();
+        c.translate(cx, cy);
+        c.rotate(deg);
+        c.scale(rx, ry);
+        c.drawCircle(0, 0, 1, shade);
+        c.restore();
     }
 
     public void ovalFill(float cx, float cy, float rx, float ry, int argb) {
         rect.set(cx - rx, cy - ry, cx + rx, cy + ry);
-        fill.setColor(mul(argb, 1));
+        prepFill(mul(argb, 1));
         c.drawOval(rect, fill);
     }
 
     public void ovalStroke(float cx, float cy, float rx, float ry, int argb, float w) {
         rect.set(cx - rx, cy - ry, cx + rx, cy + ry);
-        stroke.setColor(mul(argb, 1));
-        stroke.setStrokeWidth(w);
+        setStroke(mul(argb, 1), w);
         c.drawOval(rect, stroke);
     }
 
@@ -152,21 +305,19 @@ public final class Pen {
 
     public void ovalShader(float cx, float cy, float rx, float ry, Shader s, float alpha) {
         rect.set(cx - rx, cy - ry, cx + rx, cy + ry);
-        shade.setShader(s);
-        shade.setAlpha(clamp255(alpha * ga));
+        setShade(s, clamp255(alpha * ga));
         c.drawOval(rect, shade);
     }
 
     public void rr(float x, float y, float w, float h, float r, int argb) {
         rect.set(x, y, x + w, y + h);
-        fill.setColor(mul(argb, 1));
+        prepFill(mul(argb, 1));
         c.drawRoundRect(rect, r, r, fill);
     }
 
     public void rrStroke(float x, float y, float w, float h, float r, int argb, float lw) {
         rect.set(x, y, x + w, y + h);
-        stroke.setColor(mul(argb, 1));
-        stroke.setStrokeWidth(lw);
+        setStroke(mul(argb, 1), lw);
         c.drawRoundRect(rect, r, r, stroke);
     }
 
@@ -177,81 +328,61 @@ public final class Pen {
 
     public void rrShader(float x, float y, float w, float h, float r, Shader s, float alpha) {
         rect.set(x, y, x + w, y + h);
-        shade.setShader(s);
-        shade.setAlpha(clamp255(alpha * ga));
+        setShade(s, clamp255(alpha * ga));
         c.drawRoundRect(rect, r, r, shade);
     }
 
     public void line(float x0, float y0, float x1, float y1, int argb, float w) {
-        stroke.setColor(mul(argb, 1));
-        stroke.setStrokeWidth(w);
+        setStroke(mul(argb, 1), w);
         c.drawLine(x0, y0, x1, y1, stroke);
     }
 
     public void rectFill(float x, float y, float w, float h, int argb) {
-        fill.setColor(mul(argb, 1));
+        prepFill(mul(argb, 1));
         c.drawRect(x, y, x + w, y + h, fill);
     }
 
     // ---------- 文字 ----------
     public void text(String s, float x, float y, float size, int argb, Paint.Align align, Typeface tf) {
-        text.setTypeface(tf);
-        text.setTextSize(size);
-        text.setTextAlign(align);
-        text.setColor(mul(argb, 1));
-        c.drawText(s, x, y + middle(text), text);
+        prepText(mul(argb, 1), size, align, tf);
+        c.drawText(s, x, y + middle(tf, size, text), text);
     }
 
     /** char 数组版（左对齐），分数这类每帧都变的数字不用新建字符串 */
     public void text(char[] s, int off, int len, float x, float y, float size, int argb, Typeface tf) {
-        text.setTypeface(tf);
-        text.setTextSize(size);
-        text.setTextAlign(Paint.Align.LEFT);
-        text.setColor(mul(argb, 1));
-        c.drawText(s, off, len, x, y + middle(text), text);
+        text(s, off, len, x, y, size, argb, Paint.Align.LEFT, tf);
+    }
+
+    public void text(char[] s, int off, int len, float x, float y, float size, int argb, Paint.Align align, Typeface tf) {
+        prepText(mul(argb, 1), size, align, tf);
+        c.drawText(s, off, len, x, y + middle(tf, size, text), text);
     }
 
     public float measure(char[] s, int off, int len, float size, Typeface tf) {
-        text.setTypeface(tf);
-        text.setTextSize(size);
+        prepTextFont(size, tf);
         return text.measureText(s, off, len);
     }
 
     /** 带粗墨边的字（拟声字、标题） */
     public void inkText(String s, float x, float y, float size, int argb, float lw, Typeface tf) {
-        textStroke.setTypeface(tf);
-        textStroke.setTextSize(size);
-        textStroke.setTextAlign(Paint.Align.CENTER);
-        textStroke.setStrokeWidth(lw);
-        textStroke.setColor(mul(INK, 1));
-        float dy = middle(textStroke);
+        prepTextStroke(mul(INK, 1), size, lw, Paint.Align.CENTER, tf);
+        float dy = middle(tf, size, textStroke);
         c.drawText(s, x, y + dy, textStroke);
-        text.setTypeface(tf);
-        text.setTextSize(size);
-        text.setTextAlign(Paint.Align.CENTER);
-        text.setColor(mul(argb, 1));
+        prepText(mul(argb, 1), size, Paint.Align.CENTER, tf);
         c.drawText(s, x, y + dy, text);
     }
 
     /** char 数组版的墨边字（居中），连击数这类每帧都可能变的字不用新建字符串 */
     public void inkText(char[] s, int off, int len, float x, float y, float size, int argb, float lw, Typeface tf) {
-        textStroke.setTypeface(tf);
-        textStroke.setTextSize(size);
-        textStroke.setTextAlign(Paint.Align.CENTER);
-        textStroke.setStrokeWidth(lw);
-        textStroke.setColor(mul(INK, 1));
-        float dy = middle(textStroke);
+        prepTextStroke(mul(INK, 1), size, lw, Paint.Align.CENTER, tf);
+        float dy = middle(tf, size, textStroke);
         c.drawText(s, off, len, x, y + dy, textStroke);
-        text.setTypeface(tf);
-        text.setTextSize(size);
-        text.setTextAlign(Paint.Align.CENTER);
-        text.setColor(mul(argb, 1));
+        prepText(mul(argb, 1), size, Paint.Align.CENTER, tf);
         c.drawText(s, off, len, x, y + dy, text);
     }
 
     public float measure(String s, float size, Typeface tf) {
-        text.setTypeface(tf);
-        text.setTextSize(size);
+        prepTextFont(size, tf);
         return text.measureText(s);
     }
 
@@ -273,9 +404,7 @@ public final class Pen {
     private float midSize = -1, midVal;
 
     /** 让 y 成为文字的垂直中线（Canvas2D 的 textBaseline = middle），按字体+字号缓存避免每帧跨 JNI 取 FontMetrics */
-    private float middle(Paint p) {
-        Typeface tf = p.getTypeface();
-        float sz = p.getTextSize();
+    private float middle(Typeface tf, float sz, Paint p) {
         if (tf == midTf && sz == midSize) return midVal;
         p.getFontMetrics(fm);
         midTf = tf;

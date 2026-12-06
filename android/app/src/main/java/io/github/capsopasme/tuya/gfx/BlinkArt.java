@@ -3,6 +3,7 @@ package io.github.capsopasme.tuya.gfx;
 import static io.github.capsopasme.tuya.gfx.Pen.clamp;
 import static io.github.capsopasme.tuya.gfx.Pen.lerp;
 
+import android.graphics.Canvas;
 import android.graphics.LinearGradient;
 import android.graphics.Path;
 import android.graphics.RadialGradient;
@@ -28,40 +29,49 @@ final class BlinkArt {
         float len = y0 - y1;
         if (len < 4 || al <= 0.01f) return;
         float ga0 = p.ga;
+        Canvas c = p.c;
         // 只画可见的这一段（光带是竖直的、x 随头略有偏移）
         float vy0 = Math.min(y0, bot + 40), vy1 = Math.max(y1, top - 40);
         if (vy1 < vy0) {
             float k0 = (y0 - vy0) / len, k1 = (y0 - vy1) / len;
             float ax = lerp(x0, x1, k0), bx = lerp(x0, x1, k1);
-            Path ln = LINE;
-            ln.rewind();
-            ln.moveTo(ax, vy0);
-            ln.lineTo(bx, vy1);
             // 外圈的辉光：一条两侧渐隐的宽带（水平方向的线性渐变，边缘柔和，不是硬边的矩形）
             if (haze == null) haze = Grad.linear(-1, 0, 1, 0, new int[]{0x001e8fff, 0x661e8fff, 0xb87df9ff, 0x661e8fff, 0x001e8fff}, new float[]{0, 0.25f, 0.5f, 0.75f, 1});
             float hw = w * 2.6f, mx = (ax + bx) * 0.5f;
-            Path hz = QUAD;
-            hz.rewind();
-            hz.moveTo(ax - hw, vy0);
-            hz.lineTo(bx - hw, vy1);
-            hz.lineTo(bx + hw, vy1);
-            hz.lineTo(ax + hw, vy0);
-            hz.close();
-            Grad.place(haze, mx, 0, hw, 1);
-            p.fillShader(hz, haze, 0.8f * al);
+            if (hw > 0.01f) {
+                float invHw = 1f / hw;
+                float dx0 = (ax - mx) * invHw, dx1 = (bx - mx) * invHw;
+                Path hz = QUAD;
+                hz.rewind();
+                hz.moveTo(dx0 - 1, vy0);
+                hz.lineTo(dx1 - 1, vy1);
+                hz.lineTo(dx1 + 1, vy1);
+                hz.lineTo(dx0 + 1, vy0);
+                hz.close();
+                c.save();
+                c.translate(mx, 0);
+                c.scale(hw, 1);
+                p.fillShader(hz, haze, 0.8f * al);
+                c.restore();
+            }
             // 本体：尾细头粗的一条锥形光带（梯形，用渐变从透明过渡到白）
-            Path q = QUAD;
-            q.rewind();
+            if (grad == null) grad = Grad.linear(0, 0, 0, -1, new int[]{0x00ffffff, 0xe69dfcff, 0xffffffff}, new float[]{0, 0.4f, 1});
             float tw = Math.max(0.6f, w * 0.12f);
             float wa = lerp(tw, w, k0), wb = lerp(tw, w, k1);
-            q.moveTo(ax - wa * 0.5f, vy0);
-            q.lineTo(bx - wb * 0.5f, vy1);
-            q.lineTo(bx + wb * 0.5f, vy1);
-            q.lineTo(ax + wa * 0.5f, vy0);
+            float invLen = 1f / len;
+            float lx0 = ax - bx, ly0 = (y1 - vy0) * invLen, ly1 = (y1 - vy1) * invLen;
+            Path q = QUAD;
+            q.rewind();
+            q.moveTo(lx0 - wa * 0.5f, ly0);
+            q.lineTo(-wb * 0.5f, ly1);
+            q.lineTo(wb * 0.5f, ly1);
+            q.lineTo(lx0 + wa * 0.5f, ly0);
             q.close();
-            if (grad == null) grad = Grad.linear(0, 0, 0, -1, new int[]{0x00ffffff, 0xe69dfcff, 0xffffffff}, new float[]{0, 0.4f, 1});
-            Grad.place(grad, bx, y1, 1, -len);
+            c.save();
+            c.translate(bx, y1);
+            c.scale(1, -len);
             p.fillShader(q, grad, al);
+            c.restore();
             // 电弧：把可见段切成每 150px 一小段，各自劈一道青白色的闪电（一道粗的、一道细的）
             float seg = 150;
             float start = Math.max(vy1, y1);
@@ -90,9 +100,8 @@ final class BlinkArt {
         if (head && y1 > top - 160 && y1 < bot + 160) {
             if (glow == null) glow = Grad.radial(0, 0, 1, new int[]{0xffffffff, 0xcc9dfcff, 0x557df9ff, 0x007df9ff}, new float[]{0, 0.22f, 0.55f, 1});
             float r = 34 + w * 1.4f;
-            Grad.place(glow, x1, y1, r, r);
             p.ga = ga0;
-            p.circleShader(x1, y1, r, glow, al);
+            p.glowCircle(x1, y1, r, glow, al);
             // 十字星芒：一横一竖两片细长的菱形
             Path cr = CROSS;
             cr.rewind();
@@ -125,8 +134,7 @@ final class BlinkArt {
         }
         if (glow == null) glow = Grad.radial(0, 0, 1, new int[]{0xffffffff, 0xcc9dfcff, 0x557df9ff, 0x007df9ff}, new float[]{0, 0.22f, 0.55f, 1});
         float r = 16 + 40 * u;
-        Grad.place(glow, x, y, r, r);
-        p.circleShader(x, y, r, glow, 0.5f + 0.5f * u);
+        p.glowCircle(x, y, r, glow, 0.5f + 0.5f * u);
         // 落点线：向上延伸，越到后面越亮
         Path ln = LINE;
         ln.rewind();

@@ -2,11 +2,10 @@ package io.github.capsopasme.tuya.gfx;
 
 import android.graphics.Color;
 import android.graphics.LinearGradient;
-import android.graphics.Matrix;
 import android.graphics.RadialGradient;
 import android.graphics.Shader;
 
-/** 渐变的小工具：渐变对象都在第一次用到时建好缓存，之后每帧只改局部矩阵。 */
+/** 渐变的小工具：渐变对象都在第一次用到时建好缓存并保持不可变，位置与缩放通过 Canvas 变换实现，避免每帧触发 SkShader 重建。 */
 public final class Grad {
     private Grad() {}
 
@@ -27,28 +26,6 @@ public final class Grad {
         long[] cl = new long[colors.length];
         for (int i = 0; i < colors.length; i++) cl[i] = Color.pack(colors[i]);
         return new RadialGradient(x0, y0, r0, x1, y1, r1, cl, stops, Shader.TileMode.CLAMP);
-    }
-
-    private static final Matrix M = new Matrix();
-
-    /** 把单位渐变（中心在原点、半径 1）挪到 (x, y)，缩放到 sx, sy */
-    public static void place(Shader s, float x, float y, float sx, float sy) {
-        M.setScale(sx, sy);
-        M.postTranslate(x, y);
-        s.setLocalMatrix(M);
-    }
-
-    /** 把单位渐变铺成以 (x, y) 为中心、半轴 rx / ry 的椭圆（place 的别名，语义更直白） */
-    public static void placeEllipse(Shader s, float x, float y, float rx, float ry) {
-        place(s, x, y, rx, ry);
-    }
-
-    /** 同 place，再绕 (x, y) 转 deg 度 */
-    public static void placeRot(Shader s, float x, float y, float sx, float sy, float deg) {
-        M.setScale(sx, sy);
-        M.postRotate(deg);
-        M.postTranslate(x, y);
-        s.setLocalMatrix(M);
     }
 
     /** 按颜色缓存的单位径向光晕：中心不透明，边缘透明（透明度由画笔控制） */

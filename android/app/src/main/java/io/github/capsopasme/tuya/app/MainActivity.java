@@ -7,6 +7,7 @@ import android.hardware.Sensor;
 import android.hardware.SensorEvent;
 import android.hardware.SensorEventListener;
 import android.hardware.SensorManager;
+import android.hardware.display.DisplayManager;
 import android.os.Build;
 import android.os.Bundle;
 import android.os.Handler;
@@ -26,17 +27,19 @@ import io.github.capsopasme.tuya.game.Tilt;
  * 原生外壳：全屏一个 {@link GameView}，加速度计在单独的线程上读，刷新率按设置申请 120 / 60Hz。
  * 不需要任何权限。
  */
-public final class MainActivity extends Activity implements SensorEventListener, GameView.Host {
+public final class MainActivity extends Activity implements SensorEventListener, DisplayManager.DisplayListener, GameView.Host {
     private GameView view;
     private Store store;
     private Sfx sfx;
     private Haptics hap;
+    private DisplayManager dm;
     private SensorManager sensors;
     private Sensor accel;
     private HandlerThread sensorThread;
     private Handler sensorHandler;
     private int wantHz = 120;
     private OnBackInvokedCallback backCb;
+    private volatile float cachedHz;
 
     @Override
     protected void onCreate(Bundle savedInstanceState) {
@@ -51,6 +54,7 @@ public final class MainActivity extends Activity implements SensorEventListener,
         store = new Store(this);
         sfx = new Sfx(this);
         hap = new Haptics(this);
+        dm = (DisplayManager) getSystemService(Context.DISPLAY_SERVICE);
         sensors = (SensorManager) getSystemService(Context.SENSOR_SERVICE);
         accel = sensors == null ? null : sensors.getDefaultSensor(Sensor.TYPE_ACCELEROMETER);
         sensorThread = new HandlerThread("tilt");
@@ -59,7 +63,9 @@ public final class MainActivity extends Activity implements SensorEventListener,
 
         view = new GameView(this, store, sfx, hap, this);
         setContentView(view);
+        w.setBackgroundDrawable(null); // 启动主题已铺好底色，首帧后去掉窗口背景消除 1× 全屏过绘
         view.requestFocus();
+        updateDisplayHz();
         wantHz = store.fps;
         applyFps(wantHz);
 
@@ -109,6 +115,7 @@ public final class MainActivity extends Activity implements SensorEventListener,
             }
             view.syncClock();
             view.tilt.snap();
+            view.poke();
         } else {
             view.pause();
         }
@@ -117,15 +124,22 @@ public final class MainActivity extends Activity implements SensorEventListener,
     @Override
     protected void onResume() {
         super.onResume();
+        updateDisplayHz();
+        if (dm != null) dm.registerDisplayListener(this, null);
         applyFps(wantHz); // 切回来时系统可能重置了刷新率偏好
-        if (accel != null) sensors.registerListener(this, accel, 10_000, sensorHandler); // 100Hz
+        sfx.resume();
         view.start();
     }
 
     @Override
     protected void onPause() {
-        if (accel != null) sensors.unregisterListener(this);
         view.stop();
+        if (sensorReg && accel != null) {
+            sensors.unregisterListener(this);
+            sensorReg = false;
+        }
+        sfx.pause();
+        if (dm != null) dm.unregisterDisplayListener(this);
         super.onPause();
     }
 
@@ -140,19 +154,56 @@ public final class MainActivity extends Activity implements SensorEventListener,
     }
 
     // ---------- 传感器 ----------
-    private volatile double tiltDeg;
+    private boolean sensorReg;
+    private int sensorUs;
+    private volatile float rawAx;
     private volatile boolean tiltHas;
+    private volatile float lastWakeAx = Float.NaN;
+    private volatile boolean wantTiltWake;
 
     @Override
     public void onSensorChanged(SensorEvent e) {
-        // 竖屏下 x 轴指向屏幕右侧：手机向右歪时重力加速度的 x 分量为负。这里只写一个 volatile，主循环每帧读最新值
-        tiltDeg = Tilt.accelToDeg(e.values[0]);
+        // 竖屏下 x 轴指向屏幕右侧：手机向右歪时重力加速度的 x 分量为负。这里只存 rawAx，主线程按需算倾斜角
+        float ax = e.values[0];
+        rawAx = ax;
         tiltHas = true;
+        if (wantTiltWake) {
+            float ref = lastWakeAx;
+            if (Float.isNaN(ref) || Math.abs(ax - ref) > 0.04f) {
+                lastWakeAx = ax;
+                view.wakeOnTilt();
+            }
+        }
     }
 
     @Override
     public void pollTilt(Tilt t) {
-        if (tiltHas) t.setRaw(tiltDeg);
+        if (tiltHas) {
+            float ax = rawAx;
+            lastWakeAx = ax;
+            t.setRaw(Tilt.accelToDeg(ax));
+        }
+    }
+
+    @Override
+    public void updateSensor(boolean need, int rateUs, boolean wake) {
+        wantTiltWake = wake;
+        if (accel == null) return;
+        if (need) {
+            if (!sensorReg || sensorUs != rateUs) {
+                if (sensorReg) sensors.unregisterListener(this);
+                tiltHas = false;
+                lastWakeAx = Float.NaN;
+                sensors.registerListener(this, accel, rateUs, sensorHandler);
+                sensorReg = true;
+                sensorUs = rateUs;
+            }
+        } else if (sensorReg) {
+            sensors.unregisterListener(this);
+            sensorReg = false;
+            tiltHas = false;
+            lastWakeAx = Float.NaN;
+        }
     }
 
     @Override
@@ -197,10 +248,29 @@ public final class MainActivity extends Activity implements SensorEventListener,
         finish();
     }
 
+    private void updateDisplayHz() {
+        Display d = getDisplay();
+        if (d != null) cachedHz = d.getRefreshRate();
+    }
+
     @Override
     public float displayHz() {
+        if (cachedHz <= 0) updateDisplayHz();
+        return cachedHz;
+    }
+
+    @Override
+    public void onDisplayAdded(int displayId) {
+    }
+
+    @Override
+    public void onDisplayRemoved(int displayId) {
+    }
+
+    @Override
+    public void onDisplayChanged(int displayId) {
         Display d = getDisplay();
-        return d == null ? 0 : d.getRefreshRate();
+        if (d != null && d.getDisplayId() == displayId) cachedHz = d.getRefreshRate();
     }
 
     @Override

@@ -52,6 +52,8 @@ final class GameView extends View implements Choreographer.FrameCallback {
         void setPerfListening(boolean on);
 
         void pollTilt(Tilt t);
+
+        void updateSensor(boolean need, int rateUs, boolean wake);
     }
 
     final Store store;
@@ -65,6 +67,10 @@ final class GameView extends View implements Choreographer.FrameCallback {
     final Host host;
 
     private boolean running;
+    private volatile boolean sleeping;
+    private final Runnable wakeRun = this::wakeUi;
+    private boolean lastNeedSensor, lastWakeSensor;
+    private int lastSensorUs;
     private long last, lastDraw;
     private double acc;
     private float alpha = 1;
@@ -91,6 +97,11 @@ final class GameView extends View implements Choreographer.FrameCallback {
         setHapticFeedbackEnabled(false);
     }
 
+    @Override
+    public boolean isOpaque() {
+        return true;
+    }
+
     void applySettings() {
         tilt.sens = Store.SENS[store.sens];
         sfx.enabled = store.sound;
@@ -98,24 +109,31 @@ final class GameView extends View implements Choreographer.FrameCallback {
         if (!store.vibrate) hap.cancel();
         scene.hero.use3d = store.hero3d;
         host.setPerfListening(store.perf);
+        syncSensor();
     }
 
     // ---------- 生命周期 ----------
     void start() {
         if (running) return;
         running = true;
+        sleeping = false;
         syncClock();
+        syncSensor();
         host.pollTilt(tilt);
         tilt.snap();
+        Choreographer.getInstance().removeFrameCallback(this);
         Choreographer.getInstance().postFrameCallback(this);
         poke();
     }
 
     void stop() {
         running = false;
+        sleeping = false;
         hap.cancel();
+        removeCallbacks(wakeRun);
         Choreographer.getInstance().removeFrameCallback(this);
         pause();
+        syncSensor();
     }
 
     void syncClock() {
@@ -123,8 +141,40 @@ final class GameView extends View implements Choreographer.FrameCallback {
         acc = 0;
     }
 
+    private void wakeUi() {
+        if (!running || !sleeping) return;
+        sleeping = false;
+        syncClock();
+        Choreographer.getInstance().removeFrameCallback(this);
+        Choreographer.getInstance().postFrameCallback(this);
+    }
+
+    void wakeOnTilt() {
+        dirtyUntil = System.nanoTime() + 900_000_000L;
+        if (running && sleeping) post(wakeRun);
+    }
+
     void poke() {
         dirtyUntil = System.nanoTime() + 900_000_000L;
+        if (running && sleeping) wakeUi();
+    }
+
+    private void syncSensor() {
+        boolean need = running && (ui.screen == Ui.PLAY || ui.screen == Ui.SETTINGS);
+        boolean wake = need && ui.screen == Ui.SETTINGS;
+        int rateUs = store.fps >= 90 ? 8_000 : 16_000;
+        if (need != lastNeedSensor || wake != lastWakeSensor || (need && rateUs != lastSensorUs)) {
+            lastNeedSensor = need;
+            lastWakeSensor = wake;
+            lastSensorUs = rateUs;
+            host.updateSensor(need, rateUs, wake);
+        }
+    }
+
+    private void goScreen(int s, boolean quiet) {
+        ui.go(s, quiet);
+        syncSensor();
+        poke();
     }
 
     // ---------- 挖孔 / 圆角：HUD 要避开 ----------
@@ -197,27 +247,26 @@ final class GameView extends View implements Choreographer.FrameCallback {
         shownScore = 0;
         syncClock();
         alpha = 1;
-        ui.go(Ui.PLAY, false);
+        goScreen(Ui.PLAY, false);
     }
 
     void pause() {
         hap.cancel();
         if (ui.screen != Ui.PLAY || game.phase != Game.PLAY || ciBot) return;
         game.clearShots();
-        ui.go(Ui.PAUSE, false);
-        poke();
+        goScreen(Ui.PAUSE, false);
     }
 
     void resume() {
         game.clearShots();
         tilt.snap();
         syncClock();
-        ui.go(Ui.PLAY, true);
+        goScreen(Ui.PLAY, true);
     }
 
     void toMenu() {
         hap.cancel();
-        ui.go(Ui.MENU, false);
+        goScreen(Ui.MENU, false);
     }
 
     void finishGame() {
@@ -225,7 +274,7 @@ final class GameView extends View implements Choreographer.FrameCallback {
         newBest = store.addScore(score);
         game.best = store.best;
         game.clearShots();
-        ui.go(Ui.OVER, false);
+        goScreen(Ui.OVER, false);
     }
 
     void act(int id) {
@@ -237,13 +286,13 @@ final class GameView extends View implements Choreographer.FrameCallback {
                 startGame();
                 break;
             case Ui.B_SCORES:
-                ui.go(Ui.SCORES, false);
+                goScreen(Ui.SCORES, false);
                 break;
             case Ui.B_SETTINGS:
-                ui.go(Ui.SETTINGS, false);
+                goScreen(Ui.SETTINGS, false);
                 break;
             case Ui.B_BACK:
-                ui.go(Ui.MENU, false);
+                goScreen(Ui.MENU, false);
                 break;
             case Ui.B_MENU:
                 toMenu();
@@ -307,7 +356,7 @@ final class GameView extends View implements Choreographer.FrameCallback {
             return true;
         }
         if (ui.screen == Ui.SCORES || ui.screen == Ui.SETTINGS || ui.screen == Ui.OVER) {
-            ui.go(Ui.MENU, false);
+            goScreen(Ui.MENU, false);
             return true;
         }
         return false;
@@ -317,20 +366,20 @@ final class GameView extends View implements Choreographer.FrameCallback {
     @Override
     public void doFrame(long now) {
         if (!running) return;
+        // 静止界面：进场动画放完、也没人碰屏幕、摇杆条也已停稳，就真正停止调度下一帧（0 唤醒）
+        if (ui.still(newBest) && now > dirtyUntil && !store.perf) {
+            sleeping = true;
+            last = now;
+            return;
+        }
         Choreographer.getInstance().postFrameCallback(this);
         if (store.perf) {
             vsyncs[vHead] = now;
             vHead = (vHead + 1) % vsyncs.length;
             if (vCount < vsyncs.length) vCount++;
         }
-        // 帧率上限：60 档时（屏幕没能切到 60Hz 的话）每隔一帧才画一次
-        if (now - lastDraw < (long) (1e9 / store.fps) - 2_500_000L) {
-            perfTick(now, false);
-            return;
-        }
-        // 静止界面：进场动画放完、也没人碰屏幕，就什么都不画（画面保持上一帧）
-        if (ui.still(newBest) && now > dirtyUntil) {
-            last = now;
+        // 帧率上限：仅当屏幕实际刷新率高于目标档位（如 HyperOS 未切到 60Hz）时隔帧绘制，避免面板已切 60Hz 时误丢帧
+        if (host.displayHz() > store.fps + 5 && now - lastDraw < (long) (1e9 / store.fps) - 2_500_000L) {
             perfTick(now, false);
             return;
         }
@@ -354,10 +403,15 @@ final class GameView extends View implements Choreographer.FrameCallback {
                     axis = Bot.axis(game);
                     if (n == 0) Bot.shoot(game);
                 }
-                game.update(STEP, axis);
-                acc -= STEP;
+                double nextAcc = acc - STEP;
+                boolean lastStep = nextAcc < STEP || n == 19;
+                game.update(STEP, axis, lastStep);
+                acc = nextAcc;
                 n++;
-                if (game.phase == Game.OVER) break;
+                if (game.phase == Game.OVER) {
+                    if (!lastStep) game.snapshotRender();
+                    break;
+                }
             }
             if (n >= 20) acc = 0; // 卡得太厉害就放弃追赶
             alpha = game.phase == Game.OVER ? 1 : (float) (acc / STEP);
@@ -499,14 +553,16 @@ final class GameView extends View implements Choreographer.FrameCallback {
         int n = (int) (seconds / STEP);
         for (int i = 0; i < n && game.phase == Game.PLAY; i++) {
             Bot.shoot(game);
-            game.update(STEP, Bot.axis(game));
+            game.update(STEP, Bot.axis(game), false);
         }
+        game.snapshot();
         game.nEvents = 0;
     }
 
     private void steps(double seconds) {
         int n = (int) (seconds / STEP);
-        for (int i = 0; i < n && game.phase != Game.OVER; i++) game.update(STEP, 0);
+        for (int i = 0; i < n && game.phase != Game.OVER; i++) game.update(STEP, 0, false);
+        game.snapshot();
         game.nEvents = 0;
     }
 
@@ -520,13 +576,13 @@ final class GameView extends View implements Choreographer.FrameCallback {
         rng.seed(20261023);
         switch (s) {
             case "menu":
-                ui.go(Ui.MENU, true);
+                goScreen(Ui.MENU, true);
                 return;
             case "settings":
-                ui.go(Ui.SETTINGS, true);
+                goScreen(Ui.SETTINGS, true);
                 return;
             case "scores":
-                ui.go(Ui.SCORES, true);
+                goScreen(Ui.SCORES, true);
                 return;
             default:
                 break;

@@ -37,13 +37,15 @@ public final class HeroArt {
     final Geom geom = new Geom();
     final Geom ghostGeom = new Geom();
     final Pen p;
+    final Sprites sprites;
     Hero3D h3; // 3D 主角（不支持时为 null）
     public boolean use3d = true;
 
     final DragonArt dragon;
 
-    HeroArt(Pen p) {
+    HeroArt(Pen p, Sprites sprites) {
         this.p = p;
+        this.sprites = sprites;
         dragon = new DragonArt(p);
         for (int i = 0; i < GHOST_CACHE; i++) {
             gcPath[i] = new Path();
@@ -301,7 +303,8 @@ public final class HeroArt {
     private final RadialGradient[] shieldGrad = new RadialGradient[8];
     private static final int[] SHIELD_EDGE = {0x73ffe278, 0x73a050ff, 0x80ff6e96, 0x80ff6a2a, 0x80a8d0ff, 0x8046e6d8, 0x8c9a0c20, 0x8c7df9ff};
     private static final int[] SHIELD_DASH = {0xe6f0be32, 0xf2be82ff, 0xf2ff7aa0, 0xf2ffb04a, 0xf2e8f4ff, 0xf27ef7ee, 0xf2d02a44, 0xf2d8ffff};
-    private static Path darkWingRing, darkWingTicks, shieldDashPath, octoCapPath, propCapPath, deadStarPath;
+    private static Path darkWingRing, darkWingTicks, shieldDashPath, octoCapPath, propCapPath, deadStarPath, octoJetPath;
+    private final Matrix bodyGradMat = new Matrix();
 
     private static void initStaticPaths() {
         if (deadStarPath != null) return;
@@ -323,6 +326,12 @@ public final class HeroArt {
         cap.quadTo(0, 3.5f, -12, 1);
         cap.close();
         octoCapPath = cap;
+        Path oj = new Path();
+        oj.moveTo(-1f / 2.2f, 0);
+        oj.quadTo(-1.5f / 2.2f, 0.55f, 0, 1);
+        oj.quadTo(1.5f / 2.2f, 0.55f, 1f / 2.2f, 0);
+        oj.close();
+        octoJetPath = oj;
         Path pc = new Path();
         pc.arcTo(new RectF(-11, -11, 11, 11), 180, 180, true);
         pc.close();
@@ -341,7 +350,6 @@ public final class HeroArt {
             {-3, 10, 0.16f, 64, 6.2f, -1, 2.6f, 0},
             {3, 10, -0.16f, 64, 6.2f, 1, 3.1f, 0},
     };
-    private final float[] armCfg = new float[8];
     private static final float[][] CAP_SPOTS = {{-7, -9, 1.8f}, {5, -12, 1.5f}, {8.5f, -6, 1.3f}, {-2, -14, 1.1f}};
 
     /**
@@ -350,6 +358,7 @@ public final class HeroArt {
      * 行波从根部传到尖端，尖端卷起来。
      */
     void octopusBack(Hero d, Geom g) {
+        initStaticPaths();
         Canvas c = p.c;
         Art.octoTier = d.octoTier < 0 ? 0 : d.octoTier > 2 ? 2 : d.octoTier;
         int tr = Art.octoTier;
@@ -362,9 +371,7 @@ public final class HeroArt {
             int ga = Art.pal(Art.P_GLOW), gb = Art.pal(Art.P_AURA);
             octoGlowT[tr] = Grad.radial(0, 0, 1, new int[]{0x8c000000 | ga, 0x40000000 | gb, gb & 0xffffff}, new float[]{0, 0.52f, 1});
         }
-        RadialGradient octoGlow = octoGlowT[tr];
-        Grad.place(octoGlow, 0, g.by + 8, r, r);
-        p.circleShader(0, g.by + 8, r, octoGlow, 1);
+        p.glowCircle(0, g.by + 8, r, octoGlowT[tr], 1);
 
         float ph = octoPhase(d);
         float pk = octoStroke(ph);
@@ -372,15 +379,14 @@ public final class HeroArt {
         float jetLen = (30 + 46 * pk) * open;
         float jw = (9 + 5 * pk) * open;
         if (octoJetT[tr] == null) octoJetT[tr] = Grad.radial(0, 0, 1, new int[]{0xb3000000 | Art.OCTO_JET_HI[tr], 0x66000000 | Art.pal(Art.P_GLOW), Art.pal(Art.P_GLOW)}, new float[]{0, 0.5f, 1});
-        RadialGradient octoJet = octoJetT[tr];
-        Path jet = p.begin();
         float jy = g.by + 14;
-        jet.moveTo(-jw, jy);
-        jet.quadTo(-jw * 1.5f, jy + jetLen * 0.55f, 0, jy + jetLen);
-        jet.quadTo(jw * 1.5f, jy + jetLen * 0.55f, jw, jy);
-        jet.close();
-        Grad.place(octoJet, 0, jy, jw * 2.2f, jetLen);
-        p.fillShader(jet, octoJet, 0.55f + 0.45f * pk);
+        if (jw > 0.01f && jetLen > 0.01f) {
+            c.save();
+            c.translate(0, jy);
+            c.scale(jw * 2.2f, jetLen);
+            p.fillShader(octoJetPath, octoJetT[tr], 0.55f + 0.45f * pk);
+            c.restore();
+        }
 
         float lenK = 0.3f + 0.7f * open;
         float slow = left < 0.8f ? clamp(left / 0.8f, 0, 1) : 1;
@@ -388,14 +394,7 @@ public final class HeroArt {
         c.save();
         c.translate(0, g.by + 8 * g.syB);
         c.scale(lenK, lenK);
-        for (int i = 0; i < HERO_ARM.length; i++) {
-            float[] src = HERO_ARM[i], a = armCfg;
-            System.arraycopy(src, 0, a, 0, 8);
-            a[0] = src[0] * g.sxB / lenK * (1 - 0.4f * pk); // 喷水时六条触手的根往中间并拢
-            a[1] = src[1] - 8;
-            a[2] = src[2] * (0.75f + 0.25f * slow);
-            Art.octoArm(p, a, t, ph, pk, false);
-        }
+        Art.octoArms(p, HERO_ARM, g.sxB / lenK * (1 - 0.4f * pk), -8, 0.75f + 0.25f * slow, t, ph, pk, false);
         Art.armLag = 0;
         c.restore();
     }
@@ -499,8 +498,7 @@ public final class HeroArt {
             if (wingGlowGold == null) wingGlowGold = Grad.radial(0, 0, 1, new int[]{0x8cffec96, 0x00ffec96}, null);
             gr = wingGlowGold;
         }
-        Grad.place(gr, 0, g.by, r, r);
-        p.circleShader(0, g.by, r, gr, 1);
+        p.glowCircle(0, g.by, r, gr, 1);
         if (dark) {
             c.save();
             c.translate(0, g.by);
@@ -519,7 +517,8 @@ public final class HeroArt {
             float ws = (dark ? 1.36f : 1.3f) * (0.35f + 0.65f * open);
             c.scale(s * ws, ws);
             c.rotate(deg(-0.12f - flap));
-            Art.wingShape(p, dark, t + s * 0.4f);
+            if (dark) Art.wingShape(p, true, t + s * 0.4f);
+            else sprites.wingWhite(c, p);
             c.restore();
         }
     }
@@ -569,8 +568,7 @@ public final class HeroArt {
             gr = Grad.radial(0, 0, 1, new int[]{e & 0x00ffffff, e}, new float[]{0.55f, 1});
             shieldGrad[kind] = gr;
         }
-        Grad.place(gr, 0, g.by, r, r);
-        p.circleShader(0, g.by, r, gr, 1);
+        p.glowCircle(0, g.by, r, gr, 1);
         // 静态虚线圆旋转缩放，零 CPU DashPathEffect 开销
         c.save();
         c.translate(0, g.by);
@@ -596,9 +594,17 @@ public final class HeroArt {
         if (bodyGrad == null)
             bodyGrad = Grad.conical(-7f / 42, -12f / 42, 3f / 42, 0, 0, 1, new int[]{0xffc9f58f, 0xff82d54c, 0xff3f9d3a}, new float[]{0, 0.5f, 1});
         float R = 42 * Math.max(sxB, syB);
-        Grad.place(bodyGrad, 0, by, R, R);
+        float invR = 1f / R;
         starPath(bodyPath, g, 0, 7);
+        bodyGradMat.setTranslate(0, -by);
+        bodyGradMat.postScale(invR, invR);
+        bodyPath.transform(bodyGradMat);
+        Canvas c = p.c;
+        c.save();
+        c.translate(0, by);
+        c.scale(R, R);
         p.fillShader(bodyPath, bodyGrad, 1);
+        c.restore();
 
         // 海星特有的小颗粒：沿着每条手臂排三个浅色小点
         Path dots = p.begin();
@@ -676,8 +682,7 @@ public final class HeroArt {
         float r = (26 + 40 * pu + 9 * beat * beat) * (0.9f + 0.1f * Bolt.hash((float) Math.floor(d.t * 40), 3.3f));
         float ga0 = p.ga;
         p.ga = ga0 * Math.min(1, 0.25f + pu * 1.2f);
-        Grad.place(possHalo, 0, g.by, r, r);
-        p.circleShader(0, g.by, r, possHalo, 1);
+        p.glowCircle(0, g.by, r, possHalo, 1);
         p.ga = ga0;
     }
 
@@ -691,8 +696,7 @@ public final class HeroArt {
         float r = (30 + 52 * pu + 10 * beat * beat) * (0.92f + 0.08f * Bolt.hash((float) Math.floor(d.t * 40), 3.3f));
         float ga0 = p.ga;
         p.ga = ga0 * Math.min(1, 0.3f + pu * 1.2f);
-        Grad.place(heatHalo, 0, g.by, r, r);
-        p.circleShader(0, g.by, r, heatHalo, 1);
+        p.glowCircle(0, g.by, r, heatHalo, 1);
         p.ga = ga0;
     }
 
@@ -704,19 +708,19 @@ public final class HeroArt {
         if (heatTint == null) heatTint = Grad.radial(0, 0, 1, new int[]{0xf0fff4c8, 0xe6ffa83a, 0xb8ff4a1a, 0x00ff4a1a}, new float[]{0, 0.4f, 0.8f, 1});
         float spread = clamp((pu - 0.05f) / 0.8f, 0, 1);
         float R = 6 + 48 * (1 - (1 - spread) * (1 - spread));
-        starPath(possClip, g, 0.8f, 7);
+        starPath(possClip, g, 0.8f, 4);
         c.save();
         c.clipPath(possClip);
-        Grad.place(heatTint, 0, by, R, R);
-        p.circleShader(0, by, R * 1.05f, heatTint, Math.min(1, 0.3f + 0.8f * spread));
-        // 熔金的裂纹：从心口顺着手臂爬到指尖
+        p.glowCircle(0, by, R, heatTint, Math.min(1, 0.3f + 0.8f * spread));
+        // 熔金的裂纹：五条手臂一次合并提交
+        possPath.rewind();
         for (int i = 0; i < 5; i++) {
             float tx = i == 0 ? g.top[0] : i < 3 ? g.sides[i - 1][0] : g.legs[i - 3][0];
             float ty = i == 0 ? g.top[1] : i < 3 ? g.sides[i - 1][1] : g.legs[i - 3][1];
             float prog = clamp((pu - 0.1f - 0.04f * i) / 0.55f, 0, 1);
-            if (prog <= 0) continue;
-            possPath.rewind();
-            vein(possPath, 0, by, tx * 0.96f, by + (ty - by) * 0.96f, i * 3.7f + 1, prog);
+            if (prog > 0) vein(possPath, 0, by, tx * 0.96f, by + (ty - by) * 0.96f, i * 3.7f + 1, prog);
+        }
+        if (!possPath.isEmpty()) {
             p.stroke(possPath, Pen.rgba(0xff5a14, 0.5f), 5f);
             p.stroke(possPath, Pen.rgba(0xffc23a, 0.6f + 0.4f * flick), 2.2f);
             p.stroke(possPath, Pen.rgba(0xfff6d0, 0.7f + 0.3f * flick), 0.9f);
@@ -758,30 +762,32 @@ public final class HeroArt {
         // 2) 染色：从心口往外一圈圈漫开，指尖最后被吞掉
         float spread = clamp((pu - 0.08f) / 0.8f, 0, 1);
         float R = 5 + 46 * (1 - (1 - spread) * (1 - spread));
-        starPath(possClip, g, 0.8f, 7);
+        starPath(possClip, g, 0.8f, 4);
         c.save();
         c.clipPath(possClip);
-        Grad.place(possTint, 0, by, R, R);
-        p.circleShader(0, by, R * 1.05f, possTint, Math.min(1, 0.35f + 0.75f * spread));
-        // 3) 血管：从心口顺着手臂爬到指尖，亮红的芯一明一暗
+        p.glowCircle(0, by, R, possTint, Math.min(1, 0.35f + 0.75f * spread));
+        // 3) 血管：五条手臂一次合并提交
+        possPath.rewind();
         for (int i = 0; i < 5; i++) {
             float tx = i == 0 ? g.top[0] : i < 3 ? g.sides[i - 1][0] : g.legs[i - 3][0];
             float ty = i == 0 ? g.top[1] : i < 3 ? g.sides[i - 1][1] : g.legs[i - 3][1];
             float prog = clamp((pu - 0.12f - 0.04f * i) / 0.55f, 0, 1);
-            if (prog <= 0) continue;
-            possPath.rewind();
-            vein(possPath, 0, by, tx * 0.96f, by + (ty - by) * 0.96f, i * 3.7f + 1, prog);
+            if (prog > 0) vein(possPath, 0, by, tx * 0.96f, by + (ty - by) * 0.96f, i * 3.7f + 1, prog);
+        }
+        if (!possPath.isEmpty()) {
             p.stroke(possPath, Pen.rgba(0xc02a44, 0.4f), 5.2f);
             p.stroke(possPath, Pen.rgba(0x16020a, 1), 2.8f);
             p.stroke(possPath, Pen.rgba(0xff6a80, (0.55f + 0.45f * flick)), 1.1f);
         }
-        // 几根细小的分叉血管，在躯干里乱爬
+        // 几根细小的分叉血管，在躯干里乱爬（一次合并提交）
+        possPath.rewind();
         for (int i = 0; i < 4; i++) {
             float prog = clamp((pu - 0.2f - 0.06f * i) / 0.5f, 0, 1);
             if (prog <= 0) continue;
             float a = Bolt.hash(i * 2.3f, 4.4f) * TAU, rr = 9 + 5 * Bolt.hash(i * 1.9f, 6.6f);
-            possPath.rewind();
             vein(possPath, 0, by, (float) Math.cos(a) * rr, by + (float) Math.sin(a) * rr, i * 5.1f + 40, prog);
+        }
+        if (!possPath.isEmpty()) {
             p.stroke(possPath, Pen.rgba(0x16020a, 1), 1.8f);
             p.stroke(possPath, Pen.rgba(0xff6a80, (0.4f + 0.4f * flick)), 0.8f);
         }
@@ -790,8 +796,7 @@ public final class HeroArt {
         if (heart > 0) {
             if (possEye == null) possEye = Grad.radial(0, 0, 1, new int[]{0xfffff0f2, 0xffff6a80, 0xccc02a44, 0x00c02a44}, new float[]{0, 0.22f, 0.6f, 1});
             float hr = (5 + 7 * heart + 3 * (float) Math.sin(pu * 3 * TAU) * (float) Math.sin(pu * 3 * TAU)) * (0.8f + 0.2f * flick);
-            Grad.place(possEye, 0, by + 1, hr, hr);
-            p.circleShader(0, by + 1, hr, possEye, Math.min(1, heart) * 0.9f);
+            p.glowCircle(0, by + 1, hr, possEye, Math.min(1, heart) * 0.9f);
         }
         // 4) 双眼：先是瞳孔缩成针尖，然后整只眼睛烧成血红，竖瞳
         float eyeK = clamp((pu - 0.38f) / 0.22f, 0, 1);
@@ -801,8 +806,7 @@ public final class HeroArt {
             for (int i = 0; i < 2; i++) {
                 float ex = (i == 0 ? -7 + f : 7 + f) * sxB, ey = by - 5 * syB;
                 float er = re * (1.05f + 0.35f * eyeK);
-                Grad.place(possEye, ex, ey, er * 2.4f, er * 2.4f);
-                p.circleShader(ex, ey, er * 2.4f, possEye, (0.5f + 0.5f * flick) * eyeK);
+                p.glowCircle(ex, ey, er * 2.4f, possEye, (0.5f + 0.5f * flick) * eyeK);
                 p.circleInk(ex, ey, re * 1.1f, Pen.rgba(0xe0203a, 1), 1.6f);
                 p.circle(ex, ey, re * 0.7f * eyeK, Pen.rgba(0xff9aa6, 1));
                 // 竖瞳

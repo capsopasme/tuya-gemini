@@ -27,7 +27,17 @@ final class InkArt {
 
     private static final int M = 14; // 一条螺旋笔触的采样点数
     private static final float[] PX = new float[M + 1], PY = new float[M + 1], NX = new float[M + 1], NY = new float[M + 1], HW = new float[M + 1];
-    private static final Path L1 = new Path(), L2 = new Path(), L3 = new Path(), DRY = new Path(), HALO = new Path(), ACC = new Path();
+    private static final float[] ARM_PROF = new float[M + 1];
+    private static float[] RCOS = new float[32], RSIN = new float[32], RRAD = new float[32], RH = new float[32];
+    private static final Path L1 = new Path(), L2 = new Path(), L3 = new Path(), DRY = new Path(), HALO = new Path();
+
+    static {
+        for (int j = 0; j <= M; j++) {
+            float q = (float) j / M;
+            float qq = clamp(q * 0.94f + 0.03f, 0, 1);
+            ARM_PROF[j] = (float) Math.pow(Math.sin(Math.PI * qq), 0.7) * (0.4f + 0.6f * q);
+        }
+    }
 
     private static float easeOut(float u) {
         u = clamp(u, 0, 1);
@@ -53,17 +63,29 @@ final class InkArt {
     /** 一条毛笔弧：沿着略带抖动的圆（半径 r，抖动 amp，种子 seed）从 a0 走 span 弧度，最宽 hw；同时往三层路径里各填一份（宽度 1 / 0.62 / 0.3） */
     private static void ringStroke(float r, float hw, float a0, float span, float seed) {
         int m = Math.max(6, (int) Math.ceil(Math.abs(span) / 0.14f));
+        if (m + 1 > RRAD.length) {
+            int cap = m + 1;
+            RCOS = new float[cap];
+            RSIN = new float[cap];
+            RRAD = new float[cap];
+            RH = new float[cap];
+        }
+        for (int j = 0; j <= m; j++) {
+            float q = (float) j / m, a = a0 + span * q;
+            RCOS[j] = (float) Math.cos(a);
+            RSIN[j] = (float) Math.sin(a);
+            RRAD[j] = r * (1 + 0.02f * (float) Math.sin(3 * a + seed) + 0.012f * (float) Math.sin(7 * a + 2 * seed));
+            RH[j] = hw * brush(q) * (0.8f + 0.2f * (float) Math.sin(a * 2 + seed * 1.7f));
+        }
         for (int pass = 0; pass < 3; pass++) {
             Path path = pass == 0 ? L1 : pass == 1 ? L2 : L3;
             float k = pass == 0 ? 1 : pass == 1 ? 0.62f : 0.3f;
             for (int side = 0; side < 2; side++) {
+                float sg = side == 0 ? k : -k;
                 for (int jj = 0; jj <= m; jj++) {
                     int j = side == 0 ? jj : m - jj;
-                    float q = (float) j / m, a = a0 + span * q;
-                    float rr = r * (1 + 0.02f * (float) Math.sin(3 * a + seed) + 0.012f * (float) Math.sin(7 * a + 2 * seed));
-                    float h = hw * k * brush(q) * (0.8f + 0.2f * (float) Math.sin(a * 2 + seed * 1.7f));
-                    float rad = rr + (side == 0 ? h : -h);
-                    float px = (float) Math.cos(a) * rad, py = (float) Math.sin(a) * rad;
+                    float rad = RRAD[j] + sg * RH[j];
+                    float px = RCOS[j] * rad, py = RSIN[j] * rad;
                     if (jj == 0 && side == 0) path.moveTo(px, py);
                     else path.lineTo(px, py);
                 }
@@ -88,7 +110,7 @@ final class InkArt {
         // 外圈的水晕：整圈一条宽而淡的墨渍（两层，外淡内稍深），略有起伏
         Path h = HALO;
         h.rewind();
-        int steps = 40;
+        int steps = 24;
         for (int j = 0; j <= steps; j++) {
             float a = TAU * j / steps;
             float rr = r * (1 + 0.025f * (float) Math.sin(3 * a + seed) + 0.015f * (float) Math.sin(5 * a - seed));
@@ -97,11 +119,8 @@ final class InkArt {
             else h.lineTo(px, py);
         }
         h.close();
-        // 四层由宽到窄、逐层加深：边缘是一点点羽化开的，不是一条硬边的灰带
-        p.stroke(h, Pen.rgba(col, 0.03f * fade), hw * 9 + 16);
-        p.stroke(h, Pen.rgba(col, 0.045f * fade), hw * 6 + 10);
-        p.stroke(h, Pen.rgba(col, 0.06f * fade), hw * 3.8f + 5);
-        p.stroke(h, Pen.rgba(col, 0.085f * fade), hw * 2.2f + 2);
+        p.stroke(h, Pen.rgba(col, 0.055f * fade), hw * 7.5f + 13);
+        p.stroke(h, Pen.rgba(col, 0.135f * fade), hw * 3.0f + 4);
         // 四笔毛笔弧，首尾相接又略有重叠；相邻两笔半径错开一点，叠出墨色的层次
         L1.rewind();
         L2.rewind();
@@ -142,15 +161,14 @@ final class InkArt {
 
     // ---------------------------------------------------------------- 圆形漩涡
 
-    /** 一条螺旋笔触：中心线 = 半径从 r0 到 r1、角度从 th0 起一路转 sweep；hw = 最宽半宽。三层宽度（1 / 0.62 / 0.3）填进 L1 / L2 / L3 */
-    private static void arm(float r0, float r1, float th0, float sweep, float hw) {
+    /** 先算一条参考螺旋笔触放到 (PX, PY, NX, NY, HW)，之后旋转复用成 n 条 */
+    private static void buildArm(float r0, float r1, float th0, float sweep, float hw) {
         for (int j = 0; j <= M; j++) {
             float q = (float) j / M;
             float r = lerp(r0, r1, q), th = th0 + sweep * q;
             PX[j] = (float) Math.cos(th) * r;
             PY[j] = (float) Math.sin(th) * r;
-            float qq = clamp(q * 0.94f + 0.03f, 0, 1);
-            HW[j] = hw * (float) Math.pow(Math.sin(Math.PI * qq), 0.7) * (0.4f + 0.6f * q);
+            HW[j] = hw * ARM_PROF[j];
         }
         for (int j = 0; j <= M; j++) {
             int a = Math.max(0, j - 1), b = Math.min(M, j + 1);
@@ -160,19 +178,49 @@ final class InkArt {
             NX[j] = -ty / l;
             NY[j] = tx / l;
         }
+    }
+
+    /** 把参考笔触旋转 (ck, sk) 后填进三层路径；可选是否也画 L2、以及是否填进飞白路径 DRY */
+    private static void emitArm(float ck, float sk, boolean needL2, boolean withDry) {
         for (int pass = 0; pass < 3; pass++) {
+            if (pass == 1 && !needL2) continue;
             Path path = pass == 0 ? L1 : pass == 1 ? L2 : L3;
             float k = pass == 0 ? 1 : pass == 1 ? 0.62f : 0.3f;
             for (int side = 0; side < 2; side++) {
+                float sg = side == 0 ? k : -k;
                 for (int jj = 0; jj <= M; jj++) {
                     int j = side == 0 ? jj : M - jj;
-                    float sg = side == 0 ? 1 : -1;
-                    float x = PX[j] + NX[j] * HW[j] * k * sg, y = PY[j] + NY[j] * HW[j] * k * sg;
+                    float lx = PX[j] + NX[j] * HW[j] * sg, ly = PY[j] + NY[j] * HW[j] * sg;
+                    float x = lx * ck - ly * sk, y = lx * sk + ly * ck;
                     if (jj == 0 && side == 0) path.moveTo(x, y);
                     else path.lineTo(x, y);
                 }
             }
             path.close();
+        }
+        if (withDry) {
+            for (int seg = 0; seg < 2; seg++) {
+                int j0 = seg == 0 ? 3 : 9, j1 = seg == 0 ? 7 : 13;
+                for (int j = j0; j <= j1; j++) {
+                    float lx = PX[j] + NX[j] * HW[j] * 1.25f, ly = PY[j] + NY[j] * HW[j] * 1.25f;
+                    float x = lx * ck - ly * sk, y = lx * sk + ly * ck;
+                    if (j == j0) DRY.moveTo(x, y);
+                    else DRY.lineTo(x, y);
+                }
+            }
+        }
+    }
+
+    /** 把参考笔触均匀铺成 n 条 */
+    private static void emitArms(int n, boolean needL2, boolean withDry) {
+        float dAng = TAU / n;
+        float dCos = (float) Math.cos(dAng), dSin = (float) Math.sin(dAng);
+        float ck = 1, sk = 0;
+        for (int k = 0; k < n; k++) {
+            emitArm(ck, sk, needL2, withDry);
+            float nck = ck * dCos - sk * dSin;
+            sk = ck * dSin + sk * dCos;
+            ck = nck;
         }
     }
 
@@ -211,8 +259,7 @@ final class InkArt {
                 float rr = Rs * (0.95f - 0.12f * k);
                 RadialGradient g = Grad.glow(k == 0 ? w0 : k == 1 ? w1 : w2);
                 float gx = (float) Math.cos(a) * off, gy = (float) Math.sin(a) * off;
-                Grad.place(g, gx, gy, rr, rr);
-                p.circleShader(gx, gy, rr, g, (0.24f - 0.05f * k) * aw * fade);
+                p.glowCircle(gx, gy, rr, g, (0.24f - 0.05f * k) * aw * fade);
             }
             // ② 墨圈：两道宽而淡的水渍环，边缘一圈稍深（墨在纸上洇开的那条边）
             for (int k = 0; k < 2; k++) {
@@ -225,7 +272,8 @@ final class InkArt {
             L1.rewind();
             L2.rewind();
             L3.rewind();
-            for (int k = 0; k < n; k++) arm(Rs * 0.2f, Rs * 1.02f, rot * 0.8f + k * TAU / n, 2.3f, Rs * 0.2f);
+            buildArm(Rs * 0.2f, Rs * 1.02f, rot * 0.8f, 2.3f, Rs * 0.2f);
+            emitArms(n, true, false);
             p.fill(L1, Pen.rgba(a1c, 0.14f * aw * fade));
             p.fill(L2, Pen.rgba(a2c, 0.16f * aw * fade));
             p.fill(L3, Pen.rgba(a3c, 0.2f * aw * fade));
@@ -235,29 +283,17 @@ final class InkArt {
             L2.rewind();
             L3.rewind();
             DRY.rewind();
-            ACC.rewind();
-            for (int k = 0; k < n; k++) {
-                float th0 = rot * 1.15f + (k + 0.5f) * TAU / n;
-                arm(Rs * 0.32f, Rs * 0.98f, th0, 2.0f, Rs * 0.115f);
-                // 飞白：沿着这一笔的外侧、断断续续的两段细丝
-                for (int seg = 0; seg < 2; seg++) {
-                    int j0 = seg == 0 ? 3 : 9, j1 = seg == 0 ? 7 : 13;
-                    for (int j = j0; j <= j1; j++) {
-                        float x = PX[j] + NX[j] * HW[j] * 1.25f, y = PY[j] + NY[j] * HW[j] * 1.25f;
-                        if (j == j0) DRY.moveTo(x, y);
-                        else DRY.lineTo(x, y);
-                    }
-                }
-            }
+            buildArm(Rs * 0.32f, Rs * 0.98f, rot * 1.15f + 0.5f * TAU / n, 2.0f, Rs * 0.115f);
+            emitArms(n, true, true);
             p.fill(L1, Pen.rgba(f1, 0.3f * aw * fade));
             p.fill(L2, Pen.rgba(f2, 0.4f * aw * fade));
             p.fill(L3, Pen.rgba(f3, 0.62f * fade));
             p.stroke(DRY, Pen.rgba(fire ? 0xffc23a : 0x16020a, 0.55f * fade), 1.1f);
             // ⑤ 点睛的朱红细笔：三条，盘在浓墨外侧
             L1.rewind();
-            L2.rewind();
             L3.rewind();
-            for (int k = 0; k < 3; k++) arm(Rs * 0.4f, Rs * 1.08f, rot * 1.3f + k * TAU / 3 + 0.6f, 2.6f, Rs * 0.05f);
+            buildArm(Rs * 0.4f, Rs * 1.08f, rot * 1.3f + 0.6f, 2.6f, Rs * 0.05f);
+            emitArms(3, false, false);
             p.fill(L1, Pen.rgba(fire ? 0xffe9a0 : 0xb01c30, 0.5f * fade));
             p.fill(L3, Pen.rgba(fire ? 0xfffff0 : 0xe0405a, 0.7f * fade));
             // ⑥ 甩出去的墨点，绕着转

@@ -11,7 +11,9 @@ final class Synth {
     private static final double MASTER = 0.5;
     private static final int SINE = 0, TRIANGLE = 1, SQUARE = 2, SAW = 3;
 
-    private float[] buf;
+    private float[] buf = new float[SR * 2];
+    private int bufLen;
+    private float[] rvWet = new float[0], rvY = new float[0], rvAp = new float[0];
     private final float[] noise;
 
     Synth() {
@@ -27,11 +29,15 @@ final class Synth {
 
     private void ensure(double end) {
         int n = (int) Math.ceil(end * SR) + 2;
+        if (n <= bufLen) return;
         if (buf.length < n) {
-            float[] b = new float[n];
-            System.arraycopy(buf, 0, b, 0, buf.length);
+            float[] b = new float[Math.max(n, buf.length * 2)];
+            System.arraycopy(buf, 0, b, 0, bufLen);
             buf = b;
+        } else {
+            java.util.Arrays.fill(buf, bufLen, n, 0f);
         }
+        bufLen = n;
     }
 
     private static double expRamp(double v0, double v1, double u) {
@@ -206,7 +212,7 @@ final class Synth {
             double fp = f * (h + 1);
             if (fp > SR * 0.4) break;
             double w = 2 * Math.PI * fp / SR;
-            double ph = 0;
+            double rot = Math.cos(w), sn = Math.sin(w), cr = 1, ci = 0;
             for (int i = i0; i < i1; i++) {
                 double t = (double) (i - i0) / SR;
                 // 亮度随起音一点点打开：高次谐波晚一点出现
@@ -214,8 +220,10 @@ final class Synth {
                 double att = Math.min(1, t / 0.045);
                 double rel = t > dur ? Math.max(0, 1 - (t - dur) / 0.12) : 1;
                 double sus = 1 - 0.35 * Math.min(1, t / Math.max(0.1, dur));
-                buf[i] += (float) (Math.sin(ph) * vol * amp[h] * open * att * rel * sus);
-                ph += w;
+                buf[i] += (float) (ci * vol * amp[h] * open * att * rel * sus);
+                double nr = cr * rot - ci * sn;
+                ci = cr * sn + ci * rot;
+                cr = nr;
             }
         }
     }
@@ -225,19 +233,22 @@ final class Synth {
         double end = delay + dur + 0.2;
         ensure(end);
         int i0 = (int) Math.round(delay * SR), i1 = (int) Math.ceil(end * SR);
-        double[] det = {1, 1.0035, 0.9965};
-        double[] ph = {0, 1.3, 2.9};
+        double w0 = 2 * Math.PI * f / SR, w1 = w0 * 1.0035, w2 = w0 * 0.9965;
+        double rot0 = Math.cos(w0), sn0 = Math.sin(w0), cr0 = 1, ci0 = 0;
+        double rot1 = Math.cos(w1), sn1 = Math.sin(w1), cr1 = Math.cos(1.3), ci1 = Math.sin(1.3);
+        double rot2 = Math.cos(w2), sn2 = Math.sin(w2), cr2 = Math.cos(2.9), ci2 = Math.sin(2.9);
         double rel = Math.max(0.15, dur * 0.45);
         for (int i = i0; i < i1; i++) {
             double t = (double) (i - i0) / SR;
             double g = t < att ? Math.sin(t / att * Math.PI / 2) : 1;
-            if (t > dur - rel) g *= Math.max(0, Math.pow(1 - Math.min(1, (t - (dur - rel)) / (rel + 0.2)), 2));
-            double v = 0;
-            for (int k = 0; k < 3; k++) {
-                ph[k] += 2 * Math.PI * f * det[k] / SR;
-                v += Math.sin(ph[k]);
+            if (t > dur - rel) {
+                double rv = 1 - Math.min(1, (t - (dur - rel)) / (rel + 0.2));
+                g *= rv * rv;
             }
-            v += 0.25 * Math.sin(ph[0] * 2);
+            double nr0 = cr0 * rot0 - ci0 * sn0; ci0 = cr0 * sn0 + ci0 * rot0; cr0 = nr0;
+            double nr1 = cr1 * rot1 - ci1 * sn1; ci1 = cr1 * sn1 + ci1 * rot1; cr1 = nr1;
+            double nr2 = cr2 * rot2 - ci2 * sn2; ci2 = cr2 * sn2 + ci2 * rot2; cr2 = nr2;
+            double v = ci0 + ci1 + ci2 + 0.5 * cr0 * ci0;
             buf[i] += (float) (v * vol * g * 0.4);
         }
     }
@@ -279,48 +290,66 @@ final class Synth {
 
     /** 混响（施罗德：四条梳状滤波 + 两条全通），mix = 湿声比例，rt60 = 衰减到 -60dB 的秒数；尾巴会把缓冲区延长 */
     private void reverb(double mix, double rt60) {
-        int len = buf.length;
+        int len = bufLen;
         int tail = (int) (Math.min(rt60, 2.2) * SR * 0.75);
-        float[] in = java.util.Arrays.copyOf(buf, len + tail);
-        float[] wet = new float[len + tail];
+        int tot = len + tail;
+        if (buf.length < tot) {
+            float[] b = new float[Math.max(tot, buf.length * 2)];
+            System.arraycopy(buf, 0, b, 0, len);
+            buf = b;
+        } else {
+            java.util.Arrays.fill(buf, len, tot, 0f);
+        }
+        bufLen = tot;
+        if (rvWet.length < tot) {
+            int cap = Math.max(tot, rvWet.length * 2);
+            rvWet = new float[cap];
+            rvY = new float[cap];
+            rvAp = new float[cap];
+        } else {
+            java.util.Arrays.fill(rvWet, 0, tot, 0f);
+        }
         double[] ms = {29.7, 37.1, 41.1, 43.7};
         for (double m : ms) {
             int d = (int) (m * 0.001 * SR);
             double g = Math.pow(10, -3 * m * 0.001 / rt60);
-            float[] y = new float[len + tail];
             double damp = 0;
-            for (int i = 0; i < y.length; i++) {
-                double fb = i >= d ? y[i - d] : 0;
+            for (int i = 0; i < tot; i++) {
+                double fb = i >= d ? rvY[i - d] : 0;
                 damp += (fb - damp) * 0.42; // 回路里的高频衰减得更快，尾巴越来越暗，像真的房间
-                y[i] = (float) (in[i] + damp * g);
-                wet[i] += y[i] * 0.25f;
+                float y = (float) (buf[i] + damp * g);
+                rvY[i] = y;
+                rvWet[i] += y * 0.25f;
             }
         }
         int[] ap = {(int) (5.0 * 0.001 * SR), (int) (1.7 * 0.001 * SR)};
+        float[] cur = rvWet, nxt = rvAp;
         for (int d : ap) {
-            float[] y = new float[wet.length];
-            for (int i = 0; i < y.length; i++) {
-                double x = wet[i];
-                double xd = i >= d ? wet[i - d] : 0, yd = i >= d ? y[i - d] : 0;
-                y[i] = (float) (-0.5 * x + xd + 0.5 * yd);
+            for (int i = 0; i < tot; i++) {
+                double x = cur[i];
+                double xd = i >= d ? cur[i - d] : 0, yd = i >= d ? nxt[i - d] : 0;
+                nxt[i] = (float) (-0.5 * x + xd + 0.5 * yd);
             }
-            wet = y;
+            float[] tmp = cur;
+            cur = nxt;
+            nxt = tmp;
         }
-        float[] out = new float[len + tail];
-        for (int i = 0; i < out.length; i++) out[i] = (float) (in[i] * (1 - mix * 0.5) + wet[i] * mix * 1.6);
-        buf = out;
+        double dryW = 1 - mix * 0.5, wetW = mix * 1.6;
+        for (int i = 0; i < tot; i++) buf[i] = (float) (buf[i] * dryW + cur[i] * wetW);
     }
 
     /** 开头结尾各一小段淡入淡出，避免 WAV 首尾“啪”一声 */
     private void edges(double fadeIn, double fadeOut) {
         int a = (int) (fadeIn * SR), b = (int) (fadeOut * SR);
-        for (int i = 0; i < a && i < buf.length; i++) buf[i] *= (float) i / a;
-        for (int i = 0; i < b && i < buf.length; i++) buf[buf.length - 1 - i] *= (float) i / b;
+        for (int i = 0; i < a && i < bufLen; i++) buf[i] *= (float) i / a;
+        for (int i = 0; i < b && i < bufLen; i++) buf[bufLen - 1 - i] *= (float) i / b;
     }
 
     /** 合成一个音效，返回 16 位 PCM */
     short[] render(int id) {
-        buf = new float[SR / 2];
+        bufLen = SR / 2;
+        if (buf.length < bufLen) buf = new float[bufLen];
+        else java.util.Arrays.fill(buf, 0, bufLen, 0f);
         switch (id) {
             case Snd.JUMP:
                 tone(SINE, 240, 520, 0.18, 0.3, 0);
@@ -744,7 +773,7 @@ final class Synth {
         }
         // 去直流（一阶高通，约 15Hz）：拨弦、低频垫之类的会带一点偏置，首尾会“啪”一声
         double hx = 0, hy = 0;
-        for (int i = 0; i < buf.length; i++) {
+        for (int i = 0; i < bufLen; i++) {
             double x = buf[i];
             hy = x - hx + 0.998 * hy;
             hx = x;
@@ -755,11 +784,11 @@ final class Synth {
         if (lpf > 0) lowpass2(lpf);
         // 去掉尾部：低于峰值 -54dB 的混响尾巴不要了，最后 80 毫秒淡出（不留“啪”）
         double pk = 1e-9;
-        for (int i = 0; i < buf.length; i++) pk = Math.max(pk, Math.abs(buf[i]));
-        int n = buf.length;
+        for (int i = 0; i < bufLen; i++) pk = Math.max(pk, Math.abs(buf[i]));
+        int n = bufLen;
         double floor = Math.max(1e-5, pk * 0.002);
         while (n > 1 && Math.abs(buf[n - 1]) < floor) n--;
-        n = Math.min(buf.length, n + (int) (0.05 * SR));
+        n = Math.min(bufLen, n + (int) (0.05 * SR));
         int fo = Math.min(n, (int) (0.08 * SR));
         for (int i = 0; i < fo; i++) buf[n - 1 - i] *= (float) i / fo;
         // 音量：史诗 / 奖励类音效按目标峰值归一（保证“大场面”总是最响、最饱满的）；其它的按 BOOST 微调（太轻的拉上来）
@@ -785,7 +814,7 @@ final class Synth {
         double a0 = 1 + alpha;
         double b0 = (1 - cw) / 2 / a0, b1 = (1 - cw) / a0, b2 = b0, a1 = -2 * cw / a0, a2 = (1 - alpha) / a0;
         double x1 = 0, x2 = 0, y1 = 0, y2 = 0;
-        for (int i = 0; i < buf.length; i++) {
+        for (int i = 0; i < bufLen; i++) {
             double x = buf[i];
             double y = b0 * x + b1 * x1 + b2 * x2 - a1 * y1 - a2 * y2;
             x2 = x1;

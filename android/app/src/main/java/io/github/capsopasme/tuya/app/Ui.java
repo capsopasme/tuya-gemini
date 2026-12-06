@@ -38,6 +38,7 @@ final class Ui {
     /** 设备有没有振动马达（没有就在设置里显示“不支持”） */
     boolean vibSupported = true;
     float meterX;
+    boolean meterSettled = true;
     boolean layoutDirty = true;
 
     final Scene scene;
@@ -45,7 +46,6 @@ final class Ui {
     final Store store;
     final Tilt tilt;
     final Hero fake = new Hero();
-    private final Paint titleFill = new Paint(Paint.ANTI_ALIAS_FLAG);
     private LinearGradient[] btnGrad = new LinearGradient[9];
     private float[] btnGradH = new float[9];
     private boolean[] btnGradP = new boolean[9];
@@ -58,8 +58,6 @@ final class Ui {
         this.tilt = tilt;
         for (int i = 0; i < buttons.length; i++) buttons[i] = new Btn();
         for (int i = 0; i < springX.length; i++) springX[i] = 1;
-        titleFill.setTypeface(Pen.BLACK);
-        titleFill.setTextAlign(Paint.Align.CENTER);
     }
 
     float H() {
@@ -85,6 +83,7 @@ final class Ui {
         screen = s;
         tIn = quiet ? 9 : 0;
         pressed = 0;
+        if (s == SETTINGS) meterSettled = false;
         layoutDirty = true;
         layout();
     }
@@ -199,32 +198,18 @@ final class Ui {
         c.restore();
     }
 
-    private static final String TITLE = "涂鸦蹦蹦";
-    private final String[] titleChars = {"涂", "鸦", "蹦", "蹦"};
-    private LinearGradient titleGrad;
-    private final Paint.FontMetrics fm = new Paint.FontMetrics();
+    private static final int[] TITLE_IDX = {0, 1, 2, 2}; // 涂 鸦 蹦 蹦
 
-    /** 手绘风标题：每个字单独描边、轻微歪斜、上下浮动 */
+    /** 手绘风标题：使用图集预烘焙的带渐变粗描边单字贴图，只做轻量平移与旋转 */
     void title(Canvas c, float cx, float cy, float size, float t) {
         float step = size * 1.02f;
-        float x0 = cx - ((titleChars.length - 1) * step) / 2;
-        if (titleGrad == null) titleGrad = Grad.linear(0, -size / 2, 0, size / 2, 0xffb9ee5c, 0xff5aae2c);
-        titleFill.setTextSize(size);
-        titleFill.setShader(titleGrad);
-        titleFill.setAlpha(Pen.clamp255(pen.ga));
-        titleFill.getFontMetrics(fm);
-        float dy = -(fm.ascent + fm.descent) / 2;
-        for (int i = 0; i < titleChars.length; i++) {
+        float x0 = cx - ((TITLE_IDX.length - 1) * step) / 2;
+        pen.setBmpAlpha(Pen.clamp255(pen.ga));
+        for (int i = 0; i < TITLE_IDX.length; i++) {
             c.save();
             c.translate(x0 + i * step, cy + (float) Math.sin(t * 2.2f + i * 1.3f) * 2.5f);
             c.rotate((float) Math.toDegrees((i % 2 != 0 ? 1 : -1) * 0.07f + Math.sin(t * 1.6f + i) * 0.02f));
-            pen.textStroke.setTypeface(Pen.BLACK);
-            pen.textStroke.setTextSize(size);
-            pen.textStroke.setTextAlign(Paint.Align.CENTER);
-            pen.textStroke.setStrokeWidth(size * 0.17f);
-            pen.textStroke.setColor(pen.mul(INK, 1));
-            c.drawText(titleChars[i], 0, dy, pen.textStroke);
-            c.drawText(titleChars[i], 0, dy, titleFill);
+            scene.titleGlyph(c, TITLE_IDX[i], size);
             c.restore();
         }
     }
@@ -251,8 +236,10 @@ final class Ui {
         scene.heroAt(fake, W / 2, (float) y);
     }
 
-    private String tiltLabel = "";
-    private double tiltLabelV = Double.NaN;
+    private static final String TILT_WAIT = "还没收到传感器数据，晃一下手机试试";
+    private final char[] tiltBuf = new char[32];
+    private int tiltLen;
+    private int tiltTenths = Integer.MIN_VALUE;
 
     void tiltMeter(Canvas c, float y) {
         float W = W();
@@ -261,16 +248,34 @@ final class Ui {
         pen.line(W / 2 - track, y, W / 2 + track, y, 0x40506e64, 7);
         pen.line(W / 2, y - 7, W / 2, y + 7, 0x80506e64, 2);
         float tx = !tilt.has ? 0 : clamp((float) tilt.raw / full, -1, 1) * track;
-        meterX += (tx - meterX) * (1 - (float) Math.exp(-dt * 18));
+        float diff = tx - meterX;
+        meterX = Math.abs(diff) < 0.05f ? tx : meterX + diff * (1 - (float) Math.exp(-dt * 18));
+        meterSettled = Math.abs(tx - meterX) < 0.1f;
         pen.circle(W / 2 + meterX, y, 9, Math.abs(tx) >= track - 0.5f ? 0xfff0733f : 0xff7cc944);
         pen.circleStroke(W / 2 + meterX, y, 9, INK, 2);
-        double r = tilt.has ? Math.round(tilt.raw * 10) / 10.0 : Double.NaN;
-        if (!(r == tiltLabelV) || tiltLabel.isEmpty()) {
-            tiltLabelV = r;
-            tiltLabel = !tilt.has ? "还没收到传感器数据，晃一下手机试试"
-                    : "当前倾斜 " + (r >= 0 ? "+" : "") + String.format(java.util.Locale.ROOT, "%.1f", r) + "°（两端为满速）";
+        if (tilt.has) {
+            int tenths = (int) Math.round(tilt.raw * 10);
+            if (tenths != tiltTenths || tiltLen == 0) {
+                tiltTenths = tenths;
+                int p = 0;
+                String pre = "当前倾斜 ";
+                for (int i = 0; i < pre.length(); i++) tiltBuf[p++] = pre.charAt(i);
+                tiltBuf[p++] = tenths >= 0 ? '+' : '-';
+                int a = Math.abs(tenths);
+                int whole = a / 10;
+                if (whole >= 10) tiltBuf[p++] = (char) ('0' + whole / 10);
+                tiltBuf[p++] = (char) ('0' + whole % 10);
+                tiltBuf[p++] = '.';
+                tiltBuf[p++] = (char) ('0' + a % 10);
+                String suf = "°（两端为满速）";
+                for (int i = 0; i < suf.length(); i++) tiltBuf[p++] = suf.charAt(i);
+                tiltLen = p;
+            }
+            pen.text(tiltBuf, 0, tiltLen, W / 2, y + 26, 13, 0xff6b6b60, Paint.Align.CENTER, Pen.BOLD);
+        } else {
+            tiltTenths = Integer.MIN_VALUE;
+            text(TILT_WAIT, W / 2, y + 26, 13, 0xff6b6b60, Paint.Align.CENTER);
         }
-        text(tiltLabel, W / 2, y + 26, 13, 0xff6b6b60, Paint.Align.CENTER);
     }
 
     private int overShown = -1;
@@ -358,8 +363,10 @@ final class Ui {
         c.restore();
     }
 
-    /** 静止界面（暂停、排行榜、普通结算）进场动画放完后可以不再重画 */
+    /** 静止界面（暂停、排行榜、普通结算、以及摇杆已停稳的设置页）进场动画放完后可以不再重画 */
     boolean still(boolean newBest) {
-        return (screen == PAUSE || screen == SCORES || (screen == OVER && !newBest)) && tIn > 1.4 && pressed == 0;
+        if (tIn <= 1.4 || pressed != 0) return false;
+        if (screen == PAUSE || screen == SCORES || (screen == OVER && !newBest)) return true;
+        return screen == SETTINGS && meterSettled;
     }
 }

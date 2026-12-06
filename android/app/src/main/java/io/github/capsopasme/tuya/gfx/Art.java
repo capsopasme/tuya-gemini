@@ -466,8 +466,14 @@ final class Art {
         p.ovalFill(0.42f * r, 0.36f * r, 0.26f * r, 0.17f * r, 0x59ff7a4a); // 腮红
         p.ovalFill(-0.42f * r, 0.36f * r, 0.2f * r, 0.13f * r, 0x40ff7a4a);
         if (shine > -1.2f && shine < 1.2f) {
-            Grad.placeRot(luckShine, shine * 1.4f * r, 0, 0.42f * r, 1, 24);
-            p.fillShader(luckBody, luckShine, 1);
+            c.save();
+            c.clipPath(luckBody);
+            c.translate(shine * 1.4f * r, 0);
+            c.rotate(24);
+            c.scale(0.42f * r, 2.5f * r);
+            p.setShade(luckShine, Pen.clamp255(p.ga));
+            c.drawRect(-1, -1, 1, 1, p.shade);
+            c.restore();
         }
         p.stroke(luckBody, INK, 1.7f);
         // 高光
@@ -538,14 +544,13 @@ final class Art {
         if (cloakGrad == null) {
             cloakGrad = Grad.linear(0, -14, 0, 17, new int[]{0xff353d7a, 0xff1a1f45, 0xff0b0d1c}, new float[]{0, 0.45f, 1});
             cloakLiningGrad = Grad.linear(0, -10, 0, 16, 0xff1c2766, 0xff4560e0);
-            cloakAura = Grad.radial(0, 0, 1, new int[]{0x8cbfe0ff, 0x3d5b7cff, 0x005b7cff}, new float[]{0.05f, 0.55f, 1});
+            cloakAura = Grad.radial(0, 2, 32, new int[]{0x8cbfe0ff, 0x3d5b7cff, 0x005b7cff}, new float[]{0.05f, 0.55f, 1});
         }
         float bob = (float) Math.sin(t * 2.6f + x * 0.05f) * 2.2f;
         float cy = y - 20 + bob;
         c.save();
         c.translate(x, cy);
         float pulse = 0.75f + 0.25f * (float) Math.sin(t * 3.2f);
-        Grad.place(cloakAura, 0, 2, 32, 32);
         p.circleShader(0, 2, 32, cloakAura, pulse);
         // 身后半圈的小彗星
         cloakComets(p, t, false);
@@ -869,6 +874,8 @@ final class Art {
     private static final int ARM_N = 8;
     private static final float[] armX = new float[ARM_N + 1], armY = new float[ARM_N + 1], armNx = new float[ARM_N + 1], armNy = new float[ARM_N + 1];
     private static final float[] armEx = new float[(ARM_N + 1) * 2], armEy = new float[(ARM_N + 1) * 2];
+    private static final Path armPathO = new Path(), armPathI = new Path(), suckOutO = new Path(), suckInO = new Path(), suckOutI = new Path(), suckInI = new Path();
+    private static final float[] armPu = new float[ARM_N + 1];
     private static final float[][] OCTO_SPOTS = {{-12, -15, 2.6f}, {8, -19, 2.1f}, {15, -9, 1.9f}, {-17, -3, 1.6f}, {3, -12, 1.3f}, {-5, -20, 1.5f}};
     private static Path octoRim;
 
@@ -927,8 +934,8 @@ final class Art {
                 p.circle(bx - br * 0.35f, by - br * 0.35f, br * 0.3f, Pen.rgba(0xffffff, ba));
             }
         }
-        // 触手（全部画在脑袋后面）
-        for (int i = 0; i < OCTO_ARM.length; i++) octoArm(p, OCTO_ARM[i], mt, ph, pk, flash);
+        // 触手（全部画在脑袋后面，分外/内两组批处理合并绘制）
+        octoArms(p, OCTO_ARM, 1, 0, 1, mt, ph, pk, flash);
 
         // 脑袋：随节奏一缩一胀
         c.save();
@@ -996,8 +1003,7 @@ final class Art {
             RadialGradient octoHalo = octoHaloT[octoTier];
             float hy = -32 + bodyLift + (float) Math.sin(mt * 2.6f) * 1.6f;
             float hk = 0.75f + 0.25f * (float) Math.sin(mt * 4.4f);
-            Grad.place(octoHalo, 0, hy, 17, 7);
-            p.ovalShader(0, hy, 17, 7, octoHalo, hk);
+            p.glowOval(0, hy, 17, 7, octoHalo, hk);
             p.ovalStroke(0, hy, 12.5f, 3.6f, Pen.rgba(pal(P_GLOW), 0.8f * hk), 1.8f);
             p.ovalStroke(0, hy, 12.5f, 3.6f, Pen.rgba(0xffffff, 0.55f * hk), 0.7f);
             for (int i = 0; i < 3; i++) {
@@ -1021,67 +1027,86 @@ final class Art {
     static float armLag;
 
     /**
-     * 一条章鱼触手：沿一根脊线采样，两侧按“根粗尖细”的轮廓连成一个填充形状，再沿内侧排吸盘。
-     * 游姿像真章鱼：收拢（喷水）是从根部往尖端传过去的一道收缩波——先根部贴拢，尖端还张着，随后整束并成一根细长的流线，
-     * 尖端最后才收；慢慢张开时尖端卷起、整体随身体运动被拖得往后甩（armLag）。
+     * 批量绘制章鱼触手：预计算各节收缩波 armPu[1..ARM_N]（所有触手共用），
+     * 按外侧 / 内侧合并进两条轮廓 Path 与吸盘 Path，从 84 次绘图调用降为 8 次。
      */
-    static void octoArm(Pen p, float[] a, float mt, float ph, float pk, boolean flash) {
-        float rx = a[0], ry = a[1], spread = a[2], len = a[3], w0 = a[4], curl = a[5], aph = a[6];
-        boolean outer = a[7] > 0.5f;
-        // 收拢时触手被拉长；整束的“收缩度”沿触手滞后：根部先收，尖端晚一拍
-        float L = len * (0.9f + 0.26f * pk);
-        float seg = L / ARM_N;
-        float x = rx, y = ry, ang = spread * (1.32f - 1.2f * pk);
-        armX[0] = x;
-        armY[0] = y;
-        for (int i = 1; i <= ARM_N; i++) {
-            float u = (float) i / ARM_N;
-            float pu = octoStroke(ph - u * 1.1f);
-            float ang0 = spread * (1.32f - 1.2f * pu);
-            // 收紧的时候像一根流线型的束，几乎不摆；张开时才有行波
-            float wave = (float) Math.sin(ph * 1.15f - u * 3.2f + aph) * (0.38f - 0.28f * pu) * u;
-            float tip = u > 0.62f ? curl * (u - 0.62f) * 3.4f * (1 - 0.85f * pu) * (0.65f + 0.35f * (float) Math.sin(mt * 2.3f + aph)) : 0;
-            ang = ang0 + wave + tip + armLag * u * u;
-            // 角度以“正下方”为 0：x 方向用 -sin（正角度朝左），y 方向用 cos
-            x += -(float) Math.sin(ang) * seg;
-            y += (float) Math.cos(ang) * seg;
-            armX[i] = x;
-            armY[i] = y;
+    static void octoArms(Pen p, float[][] arms, float rxScale, float ryOff, float spreadScale,
+                         float mt, float ph, float pk, boolean flash) {
+        armPathO.rewind();
+        armPathI.rewind();
+        suckOutO.rewind();
+        suckInO.rewind();
+        suckOutI.rewind();
+        suckInI.rewind();
+        for (int i = 1; i <= ARM_N; i++) armPu[i] = octoStroke(ph - (float) i / ARM_N * 1.1f);
+        for (int k = 0; k < arms.length; k++) {
+            float[] a = arms[k];
+            float rx = a[0] * rxScale, ry = a[1] + ryOff, spread = a[2] * spreadScale;
+            float len = a[3], w0 = a[4], curl = a[5], aph = a[6];
+            boolean outer = a[7] > 0.5f;
+            float L = len * (0.9f + 0.26f * pk);
+            float seg = L / ARM_N;
+            float x = rx, y = ry;
+            armX[0] = x;
+            armY[0] = y;
+            for (int i = 1; i <= ARM_N; i++) {
+                float u = (float) i / ARM_N;
+                float pu = armPu[i];
+                float ang0 = spread * (1.32f - 1.2f * pu);
+                float wave = (float) Math.sin(ph * 1.15f - u * 3.2f + aph) * (0.38f - 0.28f * pu) * u;
+                float tip = u > 0.62f ? curl * (u - 0.62f) * 3.4f * (1 - 0.85f * pu) * (0.65f + 0.35f * (float) Math.sin(mt * 2.3f + aph)) : 0;
+                float ang = ang0 + wave + tip + armLag * u * u;
+                x += -(float) Math.sin(ang) * seg;
+                y += (float) Math.cos(ang) * seg;
+                armX[i] = x;
+                armY[i] = y;
+            }
+            int n = ARM_N + 1, ne = n * 2;
+            for (int j = 0; j < n; j++) {
+                int j0 = j > 0 ? j - 1 : 0, j1 = j < n - 1 ? j + 1 : n - 1;
+                float tx = armX[j1] - armX[j0], ty = armY[j1] - armY[j0];
+                float tl = (float) Math.sqrt(tx * tx + ty * ty);
+                float nx = tl > 1e-4f ? -ty / tl : 1, ny = tl > 1e-4f ? tx / tl : 0;
+                armNx[j] = nx;
+                armNy[j] = ny;
+                float u = (float) j / (n - 1);
+                float hw = w0 * (1 - 0.8f * u) + 0.35f;
+                armEx[j] = armX[j] + nx * hw;
+                armEy[j] = armY[j] + ny * hw;
+                armEx[ne - 1 - j] = armX[j] - nx * hw;
+                armEy[ne - 1 - j] = armY[j] - ny * hw;
+            }
+            Path path = outer ? armPathO : armPathI;
+            path.moveTo(armEx[0], armEy[0]);
+            for (int i = 1; i < ne - 1; i++) path.quadTo(armEx[i], armEy[i], (armEx[i] + armEx[i + 1]) * 0.5f, (armEy[i] + armEy[i + 1]) * 0.5f);
+            path.lineTo(armEx[ne - 1], armEy[ne - 1]);
+            path.close();
+            if (!flash) {
+                float side = rx < 0 ? -1 : 1;
+                if (Math.abs(rx) < 6) side = -curl;
+                Path sOut = outer ? suckOutO : suckOutI;
+                Path sIn = outer ? suckInO : suckInI;
+                for (int j = 2; j < n - 1; j++) {
+                    float u = (float) j / (n - 1);
+                    float hw = w0 * (1 - 0.8f * u);
+                    float sr = 1.4f * (1 - 0.6f * u) + 0.3f;
+                    float sx = armX[j] + armNx[j] * hw * 0.42f * side, sy = armY[j] + armNy[j] * hw * 0.42f * side;
+                    sOut.addCircle(sx, sy, sr, Path.Direction.CW);
+                    if (sr > 1.05f) sIn.addCircle(sx, sy, sr * 0.4f, Path.Direction.CW);
+                }
+            }
         }
-        int n = ARM_N + 1, ne = n * 2;
-        for (int j = 0; j < n; j++) {
-            int j0 = j > 0 ? j - 1 : 0, j1 = j < n - 1 ? j + 1 : n - 1;
-            float tx = armX[j1] - armX[j0], ty = armY[j1] - armY[j0];
-            float tl = (float) Math.sqrt(tx * tx + ty * ty);
-            float nx = tl > 1e-4f ? -ty / tl : 1, ny = tl > 1e-4f ? tx / tl : 0;
-            armNx[j] = nx;
-            armNy[j] = ny;
-            float u = (float) j / (n - 1);
-            float hw = w0 * (1 - 0.8f * u) + 0.35f;
-            armEx[j] = armX[j] + nx * hw;
-            armEy[j] = armY[j] + ny * hw;
-            armEx[ne - 1 - j] = armX[j] - nx * hw;
-            armEy[ne - 1 - j] = armY[j] - ny * hw;
+        p.fill(armPathO, flash ? 0xffffffff : pal(P_ARM_O));
+        p.stroke(armPathO, INK, 1.9f);
+        if (!flash) {
+            p.fill(suckOutO, pal(P_SUCK));
+            p.fill(suckInO, pal(P_SUCK_C));
         }
-        Path path = p.begin();
-        path.moveTo(armEx[0], armEy[0]);
-        for (int i = 1; i < ne - 1; i++) path.quadTo(armEx[i], armEy[i], (armEx[i] + armEx[i + 1]) * 0.5f, (armEy[i] + armEy[i + 1]) * 0.5f);
-        path.lineTo(armEx[ne - 1], armEy[ne - 1]);
-        path.close();
-        int col = flash ? 0xffffffff : outer ? pal(P_ARM_O) : pal(P_ARM_I);
-        p.fill(path, col);
-        p.stroke(path, INK, 1.9f);
-        if (flash) return;
-        // 吸盘：从根到尖越来越小，排在朝里（朝身体中线）的那一侧
-        float side = rx < 0 ? -1 : 1;
-        if (Math.abs(rx) < 6) side = -curl;
-        for (int j = 2; j < n - 1; j += 1) {
-            float u = (float) j / (n - 1);
-            float hw = w0 * (1 - 0.8f * u);
-            float sr = 1.4f * (1 - 0.6f * u) + 0.3f;
-            float sx = armX[j] + armNx[j] * hw * 0.42f * side, sy = armY[j] + armNy[j] * hw * 0.42f * side;
-            p.circle(sx, sy, sr, pal(P_SUCK));
-            if (sr > 1.05f) p.circle(sx, sy, sr * 0.4f, pal(P_SUCK_C));
+        p.fill(armPathI, flash ? 0xffffffff : pal(P_ARM_I));
+        p.stroke(armPathI, INK, 1.9f);
+        if (!flash) {
+            p.fill(suckOutI, pal(P_SUCK));
+            p.fill(suckInI, pal(P_SUCK_C));
         }
     }
 
@@ -1158,7 +1183,7 @@ final class Art {
         bloodCapeGrad = Grad.linear(0, -14, 0, 19, new int[]{0xff7a1226, 0xff480a18, 0xff1c030a}, new float[]{0, 0.45f, 1});
         bloodLiningGrad = Grad.linear(0, -10, 0, 19, 0xff5a0a18, 0xffb42038);
         bloodPauldGrad = Grad.linear(8, -22, 20, -6, new int[]{0xffb02038, 0xff6a0c1c, 0xff2a040c}, new float[]{0, 0.5f, 1});
-        bloodAura = Grad.radial(0, 0, 1, new int[]{0x8cc02a44, 0x3d701428, 0x00701428}, new float[]{0.05f, 0.55f, 1});
+        bloodAura = Grad.radial(0, 2, 32, new int[]{0x8cc02a44, 0x3d701428, 0x00701428}, new float[]{0.05f, 0.55f, 1});
         bloodCore = Grad.radial(0, 0, 1, new int[]{0xfff4c0c8, 0xffe0405a, 0xff901428, 0x00901428}, new float[]{0, 0.3f, 0.6f, 1});
     }
 
@@ -1172,7 +1197,6 @@ final class Art {
         float beat = (t * 1.6f) % 1;
         float hb = beat < 0.12f ? (float) Math.sin(beat / 0.12f * PI) : beat > 0.22f && beat < 0.34f ? 0.6f * (float) Math.sin((beat - 0.22f) / 0.12f * PI) : 0;
         float pulse = 0.75f + 0.25f * (float) Math.sin(t * 3.2f) + 0.25f * hb;
-        Grad.place(bloodAura, 0, 2, 32, 32);
         p.circleShader(0, 2, 32, bloodAura, Math.min(1, pulse));
         // 身后半圈的小彗星
         bloodComets(p, t, false);
@@ -1233,8 +1257,7 @@ final class Art {
         p.circle(0, -11.5f, 4.5f, 0xffa87a28);
         p.circle(0, -11.5f, 3.5f, 0xff3a0610);
         float cr = 3.4f * (1 + 0.28f * hb);
-        Grad.place(bloodCore, 0, -11.5f, cr * 2.2f, cr * 2.2f);
-        p.circleShader(0, -11.5f, cr * 2.2f, bloodCore, 0.8f + 0.2f * hb);
+        p.glowCircle(0, -11.5f, cr * 2.2f, bloodCore, 0.8f + 0.2f * hb);
         p.circle(-0.9f, -12.4f, 0.9f, 0xffffffff);
         // 肩头一对带尖刺的肩甲
         for (int s = -1; s <= 1; s += 2) {
@@ -1325,7 +1348,7 @@ final class Art {
         doomCloud = cl;
         doomCapGrad = Grad.linear(0, -17.5f, 0, -3, new int[]{0xffa25ad0, 0xff6a2a98, 0xff34104e}, new float[]{0, 0.45f, 1});
         doomStemGrad = Grad.linear(-5, 0, 5, 0, 0xffeee4f6, 0xffc4b0d8);
-        doomAura = Grad.radial(0, 0, 1, new int[]{0x887a3aa8, 0x307a3aa8, 0x007a3aa8}, new float[]{0.05f, 0.55f, 1});
+        doomAura = Grad.radial(0, -6, 26, new int[]{0x887a3aa8, 0x307a3aa8, 0x007a3aa8}, new float[]{0.05f, 0.55f, 1});
     }
 
     /** 蘑菇本体（原点在蘑菇柄底部往上 0..-18 的位置），HUD 贴图也用它；sway = 伞盖摇摆角度（度） */
@@ -1365,7 +1388,6 @@ final class Art {
         float sway = (float) Math.sin(t * 1.7f + x * 0.03f) * 6 + shiver;
         c.save();
         c.translate(x, y - 7);
-        Grad.place(doomAura, 0, -6, 26, 26);
         p.circleShader(0, -6, 26, doomAura, 0.75f + 0.25f * (float) Math.sin(t * 2.6f));
         doomShroom(p, sway);
         // 头顶一小朵乌云，飘着毛毛雨
@@ -1433,7 +1455,7 @@ final class Art {
         chestWood = Grad.linear(0, -12, 0, 0, 0xffb8743e, 0xff7a4420);
         chestLidWood = Grad.linear(0, -14, 0, 0, 0xffcc8a4e, 0xff94582c);
         chestRayGrad = Grad.radial(0, 0, 34, new int[]{0xccfff2a8, 0x00ffd65c}, null);
-        chestAura = Grad.radial(0, 0, 1, new int[]{0x99ffe27a, 0x33ffb02e, 0x00ffb02e}, new float[]{0.05f, 0.55f, 1});
+        chestAura = Grad.radial(0, -8, 30, new int[]{0x99ffe27a, 0x33ffb02e, 0x00ffb02e}, new float[]{0.05f, 0.55f, 1});
     }
 
     static void chestItem(Pen p, float x, float y, float t) {
@@ -1446,7 +1468,6 @@ final class Art {
         float cy = y - 2 + hop;
         c.save();
         c.translate(x, cy);
-        Grad.place(chestAura, 0, -8, 30, 30);
         p.circleShader(0, -8, 30, chestAura, 0.65f + 0.25f * (float) Math.sin(t * 3) + 0.3f * rat);
         // 掀开时从缝里漏出来的金光
         float open = rat;

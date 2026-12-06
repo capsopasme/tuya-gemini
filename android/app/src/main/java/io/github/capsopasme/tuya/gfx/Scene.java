@@ -32,13 +32,24 @@ public final class Scene {
     public final Pen pen = new Pen();
     public final View2 v = new View2();
     final Sprites sprites = new Sprites();
-    public final HeroArt hero = new HeroArt(pen);
+    public final HeroArt hero = new HeroArt(pen, sprites);
     final CometArt comet = new CometArt(pen);
     final Hero tmpHero = new Hero();
     private final Monster tmpMon = new Monster();
-    private final Path bestDashPath = new Path();
+    private final Fx tmpFx = new Fx();
+    private final Path bestDashPath = new Path(), beamOuter = new Path(), beamInner = new Path();
     /** 动画时间（秒） */
     public double clock;
+
+    private static final float[] COS256 = new float[256], SIN256 = new float[256];
+
+    static {
+        for (int i = 0; i < 256; i++) {
+            float a = (i * (1f / 255f)) * TAU;
+            COS256[i] = (float) Math.cos(a);
+            SIN256[i] = (float) Math.sin(a);
+        }
+    }
 
     public Scene() {
         hero.h3 = Hero3D.create();
@@ -49,12 +60,22 @@ public final class Scene {
             bestDashPath.moveTo(x, 0);
             bestDashPath.lineTo(Math.min((float) C.W, x + 8), 0);
         }
+        beamOuter.moveTo(-0.5f, 0);
+        beamOuter.lineTo(0.5f, 0);
+        beamOuter.lineTo(0.18f, -1);
+        beamOuter.lineTo(-0.18f, -1);
+        beamOuter.close();
+        beamInner.moveTo(-0.2f, 0);
+        beamInner.lineTo(0.2f, 0);
+        beamInner.lineTo(0.05f, -1);
+        beamInner.lineTo(-0.05f, -1);
+        beamInner.close();
     }
 
     private int warmLeft = 2;
 
     /**
-     * 着色器预热：菜单的头两帧，在画面中央用几乎看不见的透明度（1/255）把所有道具、飞翼、飞龙、护盾、火球、粒子贴图各画一遍，
+     * 着色器预热：菜单的头两帧，在画面中央用几乎看不见的透明度（1/255）把所有道具、飞翼、飞龙、护盾、火球、水墨特效、闪现、彗星各画一遍，
      * 让 GPU 提前编译好这些渐变 / 着色器组合，游戏里第一次出现时就不会卡一下。
      */
     public void warm(Canvas c) {
@@ -78,7 +99,26 @@ public final class Scene {
         Art.doomItem(p, x, y, t);
         Art.debris(p, x, y, 18, 14, 0.3f, Entities.P_MOVING, 0.8f);
         Bolt.blood(p, x - 40, y - 40, x + 40, y + 40, 2, 1, 1.7f, t);
+        Bolt.ink(p, x, y - 60, x + 10, y + 60, 12, 0.12f, 1);
         Art.hole(p, x, y, 28, t);
+        InkArt.ring(p, x, y, 40, 6, 0x8a1020, 0.5f, 0.35f, 0.5f);
+        tmpFx.x = x;
+        tmpFx.y = y;
+        tmpFx.R = 60;
+        tmpFx.n = 5;
+        tmpFx.flat = 0.8;
+        tmpFx.col = 0;
+        tmpFx.life = 1;
+        tmpFx.max = 2;
+        tmpFx.w = 1;
+        InkArt.vortex(p, tmpFx, false);
+        InkArt.vortex(p, tmpFx, true);
+        tmpFx.col = 1;
+        InkArt.vortex(p, tmpFx, false);
+        tmpFx.col = 0;
+        BlinkArt.charge(p, x, y, 0.5f, t, y - 100);
+        BlinkArt.lane(p, x, y - 60, x, y + 60, 18, 0.5f, 1, t, y - 100, y + 100, true);
+        comet.warm(x, y, t);
         tmpMon.kind = Entities.M_OCTO;
         tmpMon.t = t;
         tmpMon.dead = false;
@@ -88,12 +128,12 @@ public final class Scene {
             Art.monster(p, tmpMon, x, y, x, y - 50);
         }
         fireball(x, y, 0, -500);
-        RadialGradient g = Grad.glow(0xffffff);
-        Grad.place(g, x, y, 30, 30);
-        p.circleShader(x, y, 30, g, 1);
+        p.glowCircle(x, y, 30, Grad.glow(0xffffff), 1);
         sprites.shape(c, Sprites.SH_STAR, x, y, 1, 30, p.mul(0xffffffff, 1), p.mul(INK, 1));
-        p.bmp.setAlpha(1);
-        sprites.hudLuck(c, x, y, 0.8f, p.bmp);
+        sprites.sparkStar(c, x, y, 1.2f / 255, p);
+        p.setBmpAlpha(1);
+        sprites.hudLuck(c, x, y, 0.8f, p);
+        sprites.platform(c, Entities.P_NORMAL, x, y, p, true);
         Hero h = tmpHero;
         boolean u3 = hero.use3d;
         hero.use3d = false; // 3D 着色器自己的画笔不吃全局透明度，菜单里本来就一直在画，不用预热
@@ -108,6 +148,12 @@ public final class Scene {
             h.shieldKind = Hero.SHIELD_OCTO;
             heroAt(h, x, y);
         }
+        h.state = Hero.DRAGON;
+        h.stateT = 0.2;
+        heroAt(h, x, y);
+        h.state = Hero.BLOOD;
+        h.stateT = 0.2;
+        heroAt(h, x, y);
         h.state = Hero.NORMAL;
         h.shield = 1;
         h.shieldKind = Hero.SHIELD_BLOOD;
@@ -139,16 +185,21 @@ public final class Scene {
     }
 
     // ---------- 背景：方格笔记本纸 ----------
-    /** 在像素坐标下调用（还没进入逻辑坐标）：平铺方格，每条线都对齐整像素 */
+    /** 在像素坐标下调用（还没进入逻辑坐标）：底色走硬件 Fast Clear，只画 ~5% 覆盖率的非抗锯齿网格短条 */
     public void background(Canvas c, float camY, float shx, float shy) {
+        c.drawColor(0xfff7f4e1);
+        int n = sprites.gridN;
+        if (n <= 0) return;
         float cell = sprites.cell();
         float offY = ((camY % cell) + cell) % cell;
-        float tx = Math.round(v.ox + shx * v.s);
-        float ty = Math.round(v.oy + (shy - offY) * v.s);
-        sprites.gridM.setTranslate(tx, ty);
-        sprites.gridShader.setLocalMatrix(sprites.gridM);
-        sprites.gridPaint.setShader(sprites.gridShader);
-        c.drawRect(0, 0, v.pw, v.ph, sprites.gridPaint);
+        int tx = Math.round(v.ox + shx * v.s);
+        int ty = Math.round(v.oy + (shy - offY) * v.s);
+        float half = Math.max(1.3f, 0.5f * v.s) * 0.5f;
+        Paint gp = sprites.gridPaint;
+        int sx0 = ((tx % n) + n) % n;
+        int sy0 = ((ty % n) + n) % n;
+        for (int x = sx0 - n; x - half < v.pw; x += n) if (x + half > 0) c.drawRect(x - half, 0, x + half, v.ph, gp);
+        for (int y = sy0 - n; y - half < v.ph; y += n) if (y + half > 0) c.drawRect(0, y - half, v.pw, y + half, gp);
     }
 
     /** 屏幕比例特殊时，游戏区域以外的部分压暗并画边线 */
@@ -163,32 +214,25 @@ public final class Scene {
             p.rectFill(0, v.H, v.W, v.y1 - v.H, 0x123c3c28);
         }
         if (v.x0 < -0.5f || v.y0 < -0.5f) {
-            p.stroke.setStrokeCap(Paint.Cap.BUTT);
+            p.setStrokeCap(Paint.Cap.BUTT);
             p.rect.set(0, 0, v.W, v.H);
-            p.stroke.setColor(0x593c3c28);
-            p.stroke.setStrokeWidth(1.5f / v.s);
+            p.setStroke(0x593c3c28, 1.5f / v.s);
             c.drawRect(p.rect, p.stroke);
-            p.stroke.setStrokeCap(Paint.Cap.ROUND);
+            p.setStrokeCap(Paint.Cap.ROUND);
         }
     }
 
     // ---------- 平台与道具 ----------
     // 倒霉蘑菇生效时，平台整体染成病恹恹的紫色（最后 3 秒一闪一闪地恢复）
-    private final android.graphics.ColorFilter doomFilter = new android.graphics.LightingColorFilter(0xb894dc, 0x2a0c40);
     private boolean doomOn;
+
     void platform(Canvas c, Platform pl, float x, double clockT) {
         Pen p = pen;
         float y = (float) (pl.y + pl.dip);
         float a = pl.dead ? Math.max(0, 1 - (float) pl.fade / 0.22f) : 1;
         if (a <= 0) return;
-        p.bmp.setAlpha(Pen.clamp255(a * p.ga));
-        if (doomOn) {
-            p.bmp.setColorFilter(doomFilter);
-            sprites.platform(c, pl.type, x - (float) pl.w / 2, y, p.bmp);
-            p.bmp.setColorFilter(null);
-        } else {
-            sprites.platform(c, pl.type, x - (float) pl.w / 2, y, p.bmp);
-        }
+        p.setBmpAlpha(Pen.clamp255(a * p.ga));
+        sprites.platform(c, pl.type, x - (float) pl.w / 2, y, p, doomOn);
         Item it = pl.item;
         if (it != null && !it.used) item(c, it, x + (float) it.ox, y, x, clockT);
     }
@@ -229,16 +273,22 @@ public final class Scene {
         }
         if (!it.fired) {
             float bob = it.type == Entities.I_PROP ? (float) Math.sin(platX * 0.05f + t * 3) * 1.2f : 0;
-            pen.bmp.setAlpha(Pen.clamp255(pen.ga));
-            if (sprites.item(c, it.type, x, y + bob, pen.bmp)) return;
+            pen.setBmpAlpha(Pen.clamp255(pen.ga));
+            if (sprites.item(c, it.type, x, y + bob, pen)) return;
         }
         Art.item(pen, it, x, y, 0);
     }
 
     /** 菜单里的装饰平台：(x, y) 是平台中心顶边 */
     public void platformAt(Canvas c, int type, float x, float y) {
-        pen.bmp.setAlpha(Pen.clamp255(pen.ga));
-        sprites.platform(c, type, x - (float) C.PLAT_W / 2, y, pen.bmp);
+        pen.setBmpAlpha(Pen.clamp255(pen.ga));
+        sprites.platform(c, type, x - (float) C.PLAT_W / 2, y, pen, false);
+    }
+
+    /** 标题单字图集贴图 */
+    public void titleGlyph(Canvas c, int glyph, float size) {
+        pen.setBmpAlpha(Pen.clamp255(pen.ga));
+        sprites.titleGlyph(c, glyph, size, pen);
     }
 
     // ---------- 主角 ----------
@@ -322,8 +372,8 @@ public final class Scene {
             } else if (k == Fx.BEAM) {
                 if (fy < top || fy - (float) f.h > bot) continue;
             } else if (k == Fx.DUST) {
-                float pad = (float) f.R + 20;
-                if (fy < top - pad || fy > bot + pad) continue;
+                float padUp = Math.max((float) f.w, (float) f.h) * 0.5f + 115 * (float) f.size + 16;
+                if (fy < top - ((float) f.R + 20) || fy > bot + padUp) continue;
             } else if (k == Fx.BOLT || k == Fx.INKBOLT || k == Fx.LANE) {
                 float y1 = (float) f.a1;
                 if (Math.max(fy, y1) < top - 40 || Math.min(fy, y1) > bot + 40) continue;
@@ -337,7 +387,7 @@ public final class Scene {
             switch (k) {
                 case Fx.PUFF: {
                     float r = (float) f.r * (1 + (1 - al) * 1.3f);
-                    sprites.puff(c, fx, fy - r * 0.4f, r, al * 0.7f, p.bmp);
+                    sprites.puff(c, fx, fy - r * 0.4f, r, al * 0.7f, p);
                     break;
                 }
                 case Fx.RING:
@@ -356,42 +406,27 @@ public final class Scene {
                     float r = (float) f.r * (0.55f + 1.25f * (float) Math.sqrt(u));
                     float kk = (float) f.a0 * al * Math.min(1, u / 0.08f + 0.3f);
                     p.ga = 1;
-                    RadialGradient g = Grad.glow(f.col);
-                    Grad.place(g, fx, fy, r, r);
-                    p.circleShader(fx, fy, r, g, kk);
+                    p.glowCircle(fx, fy, r, Grad.glow(f.col), kk);
                     p.circleStroke(fx, fy, r * 0.62f, Pen.rgba(f.col, kk * 0.35f), 0.9f);
                     break;
                 }
                 case Fx.GLOW: {
                     float r = (float) f.r * (0.6f + 0.8f * u);
                     p.ga = 1;
-                    RadialGradient g = Grad.glow(f.col);
-                    Grad.place(g, fx, fy, r, r);
-                    p.circleShader(fx, fy, r, g, al * 0.95f);
+                    p.glowCircle(fx, fy, r, Grad.glow(f.col), al * 0.95f);
                     break;
                 }
                 case Fx.BEAM: {
                     float w = (float) f.w * (0.3f + 0.7f * al);
                     float h = (float) f.h * (0.55f + 0.45f * Math.min(1, u * 3));
                     p.ga = 1;
-                    LinearGradient g = Grad.beam(f.col);
-                    Grad.place(g, 0, fy, 1, h);
-                    Path path = p.begin();
-                    path.moveTo(fx - w / 2, fy);
-                    path.lineTo(fx + w / 2, fy);
-                    path.lineTo(fx + w * 0.18f, fy - h);
-                    path.lineTo(fx - w * 0.18f, fy - h);
-                    path.close();
-                    p.fillShader(path, g, al * 0.9f);
-                    LinearGradient gw = Grad.beam(0xffffff);
-                    Grad.place(gw, 0, fy, 1, h * 0.7f);
-                    path = p.begin();
-                    path.moveTo(fx - w * 0.2f, fy);
-                    path.lineTo(fx + w * 0.2f, fy);
-                    path.lineTo(fx + w * 0.05f, fy - h * 0.7f);
-                    path.lineTo(fx - w * 0.05f, fy - h * 0.7f);
-                    path.close();
-                    p.fillShader(path, gw, al * 0.9f);
+                    c.save();
+                    c.translate(fx, fy);
+                    c.scale(w, h);
+                    p.fillShader(beamOuter, Grad.beam(f.col), al * 0.9f);
+                    c.scale(1, 0.7f);
+                    p.fillShader(beamInner, Grad.beam(0xffffff), al * 0.9f);
+                    c.restore();
                     break;
                 }
                 case Fx.GHOST:
@@ -399,7 +434,7 @@ public final class Scene {
                     if (f.d.state == Hero.NORMAL || Hero.flying(f.d.state) || f.d.state == Hero.BLINK) hero.ghost(f.d, fx, fy, f.n == 2 ? 0.62f * al : al * (f.d.state == Hero.BLINK ? 0.55f : 0.42f) * (f.r > 0 ? (float) f.r : 1), f.n == 2 ? paler(f.col, 1 - al) : f.col, f.n);
                     break;
                 case Fx.FEATHER:
-                    sprites.feather(c, f.dark, fx, fy, (float) f.r, deg((float) f.rot), Math.min(1, al * 2), p.bmp);
+                    sprites.feather(c, f.dark, fx, fy, (float) f.r, deg((float) f.rot), Math.min(1, al * 2), p);
                     break;
                 case Fx.LANE:
                     p.ga = 1;
@@ -547,9 +582,7 @@ public final class Scene {
         int col = hot > 0 ? mixArgb(0xff000000 | f.col, 0xffff7a4a, hot) : 0xff000000 | f.col;
         if (hot > 0.05f) {
             p.ga = fade * hot * 0.55f;
-            RadialGradient g = Grad.glow(0xff5a3a);
-            Grad.place(g, cx, cy, r * 3.2f, r * 3.2f);
-            p.circleShader(cx, cy, r * 3.2f, g, 1);
+            p.glowCircle(cx, cy, r * 3.2f, Grad.glow(0xff5a3a), 1);
         }
         p.ga = fade * 0.92f;
         c.save();
@@ -606,9 +639,7 @@ public final class Scene {
         float half = Math.max(w, h) * 0.5f + 1;
         // 洇开的墨晕
         float wr = half * (0.8f + 0.9f * (float) Math.sqrt(u)) + 10;
-        RadialGradient gl = Grad.glow(0x6a0c1a);
-        Grad.place(gl, cx, cy, wr, wr);
-        p.circleShader(cx, cy, wr, gl, (rev ? 0.45f * (1 - al * 0.4f) : 0.3f * al) * Math.min(1, u / 0.08f + 0.35f));
+        p.glowCircle(cx, cy, wr, Grad.glow(0x6a0c1a), (rev ? 0.45f * (1 - al * 0.4f) : 0.3f * al) * Math.min(1, u / 0.08f + 0.35f));
         // 物体本体：先电白一下，烧成焦黑的剪影，再从近的一侧一片一片崩掉
         if (!rev && !radial && age < 0.3f) {
             float front = clamp((age - 0.03f) / 0.22f, 0, 1);
@@ -649,12 +680,14 @@ public final class Scene {
         int body = f.col;
         for (int i = 0; i < n; i++) {
             int hh = ih(seed, i);
-            float a = (hh & 255) * (1f / 255), b = ((hh >> 8) & 255) * (1f / 255), c2 = ((hh >> 16) & 255) * (1f / 255), e = ((hh >>> 24) & 255) * (1f / 255);
+            int angIdx = hh & 255;
+            float a = angIdx * (1f / 255), b = ((hh >> 8) & 255) * (1f / 255), c2 = ((hh >> 16) & 255) * (1f / 255), e = ((hh >>> 24) & 255) * (1f / 255);
+            float cosA = COS256[angIdx], sinA = SIN256[angIdx];
             float gx, gy;
             if (disc) {
-                float ang = a * TAU, rr = (float) Math.sqrt(b) * w * 0.5f;
-                gx = cx + (float) Math.cos(ang) * rr;
-                gy = cy + (float) Math.sin(ang) * rr;
+                float rr = (float) Math.sqrt(b) * w * 0.5f;
+                gx = cx + cosA * rr;
+                gy = cy + sinA * rr;
             } else {
                 gx = cx + ((i + 0.5f) / n - 0.5f) * w + (a - 0.5f) * 3;
                 gy = cy + (b - 0.5f) * h * 0.9f;
@@ -671,7 +704,6 @@ public final class Scene {
             float k = s / (0.42f + 0.3f * b);
             if (k >= 1) continue;
             // 方向：沿冲击波往外 + 随机散开；速度很快被空气吃掉；再被风往后吹（飞行是往上，粉尘就往下落）、打着旋飘
-            float ra = a * TAU;
             float ex, ey;
             if (radial) {
                 ex = gx - cx;
@@ -683,9 +715,10 @@ public final class Scene {
                 ex = ux;
                 ey = uy;
             }
-            float dirx = ex * 0.9f + (float) Math.cos(ra) * 0.7f, diry = ey * 0.9f + (float) Math.sin(ra) * 0.7f;
+            float dirx = ex * 0.9f + cosA * 0.7f, diry = ey * 0.9f + sinA * 0.7f;
             float sp = (70 + 240 * b * b) * spd;
-            float fall = 1 - (float) Math.exp(-3f * s);
+            float expS = (float) Math.exp(-3f * s);
+            float fall = 1 - expS;
             float dist = sp * fall * (1f / 3f);
             float wind = (radial ? 60 : 150) * s * s * (0.5f + c2);
             float px = gx + dirx * dist + (float) Math.sin(s * 9 + a * TAU) * 6 * k;
@@ -703,7 +736,7 @@ public final class Scene {
                 else rgb = DUST_RGB[(hh >>> 11) % 6];
                 // 刚崩落的快粒子拖一道火星线
                 if (s < 0.14f && c2 > 0.55f) {
-                    float vm = sp * (float) Math.exp(-3f * s);
+                    float vm = sp * expS;
                     float vx = dirx * vm, vy = diry * vm + wind * 0.5f;
                     p.line(px, py, px - vx * 0.045f, py - vy * 0.045f, Pen.rgba(DUST_HOT[(hh >>> 9) % 3], (1 - s / 0.14f) * 0.9f), 1.6f);
                 }
@@ -845,7 +878,7 @@ public final class Scene {
         if (g.chill && sprites.chillW > 0) {
             float tw = sprites.chillW;
             float tx = fitLeft(limit, tw);
-            sprites.hudChill(c, tx, cy, p.bmp);
+            sprites.hudChill(c, tx, cy, p);
             limit = tx - 10;
         }
 
@@ -853,7 +886,7 @@ public final class Scene {
         scoreChars(score);
         float sw = scoreLen * sprites.digitAdv;
         float x = fitRight(padL, sw);
-        if (sprites.digitAdv > 0) sprites.score(c, scoreBuf, scoreLen, x, cy + 1, p.bmp);
+        if (sprites.digitAdv > 0) sprites.score(c, scoreBuf, scoreLen, x, cy + 1, p);
         x += sw + 12;
 
         // 生命、幸运果实：顶栏放不下就放到第二行
@@ -896,15 +929,15 @@ public final class Scene {
         int n = g.lives;
         if (n <= 0) {
             float u = (float) g.reviveT / 0.6f;
-            p.bmp.setAlpha(Pen.clamp255(1 - u));
-            sprites.hudHeart(c, x + 9, cy + 1 - u * 12, 1 + u, p.bmp);
+            p.setBmpAlpha(Pen.clamp255(1 - u));
+            sprites.hudHeart(c, x + 9, cy + 1 - u * 12, 1 + u, p);
             return;
         }
         float pop = (float) Math.min(g.lifeT, g.reviveT);
         float k = pop < 0.35f ? 1 + 0.5f * (float) Math.sin(pop / 0.35f * Math.PI) : 1;
-        p.bmp.setAlpha(255);
-        sprites.hudHeart(c, x + 8, cy + 1, k, p.bmp);
-        sprites.hudLivesText(c, n, x + 19, cy + 1, p.bmp);
+        p.setBmpAlpha(255);
+        sprites.hudHeart(c, x + 8, cy + 1, k, p);
+        sprites.hudLivesText(c, n, x + 19, cy + 1, p);
     }
 
     private static final float LUCK_HUD_K = 0.8f;
@@ -949,8 +982,8 @@ public final class Scene {
             a = 0.5f * (1 - u);
             k = 1 + 0.7f * u;
         }
-        p.bmp.setAlpha(Pen.clamp255(a));
-        sprites.hudDoom(c, cx, y, 0.8f * k, p.bmp);
+        p.setBmpAlpha(Pen.clamp255(a));
+        sprites.hudDoom(c, cx, y, 0.8f * k, p);
     }
 
     private float luckW(Game g) {
@@ -982,8 +1015,8 @@ public final class Scene {
             a = 0.5f * (1 - u);
             k = 1 + 0.7f * u;
         }
-        p.bmp.setAlpha(Pen.clamp255(a));
-        sprites.hudLuck(c, cx, y, LUCK_HUD_K * k, p.bmp);
+        p.setBmpAlpha(Pen.clamp255(a));
+        sprites.hudLuck(c, cx, y, LUCK_HUD_K * k, p);
     }
 
     /** 龙息火球：外焰 + 内焰 + 白芯，拖着一道火痕 */
@@ -993,9 +1026,7 @@ public final class Scene {
         float dx = v > 0 ? -vx / v : 0, dy = v > 0 ? -vy / v : 1;
         p.line(x, y, x + dx * 26, y + dy * 26, 0x99ff6a2a, 9);
         p.line(x, y, x + dx * 16, y + dy * 16, 0xccffc23a, 5);
-        RadialGradient gl = Grad.glow(0xff7a2a);
-        Grad.place(gl, x, y, 16, 16);
-        p.circleShader(x, y, 16, gl, 0.8f);
+        p.glowCircle(x, y, 16, Grad.glow(0xff7a2a), 0.8f);
         p.circle(x, y, 7, 0xffff6a2a);
         p.circle(x, y, 4.6f, 0xffffd04a);
         p.circle(x, y, 2.4f, 0xfffff8e0);
@@ -1035,10 +1066,8 @@ public final class Scene {
         float ga0 = p.ga;
         p.ga = fade;
         if (n >= 40) {
-            RadialGradient gl = Grad.glow(0x8a1424);
             float r = 48 + Math.min(40, n * 0.3f);
-            Grad.place(gl, x, y, r, r * 0.5f);
-            p.ovalShader(x, y, r, r * 0.5f, gl, 0.35f + 0.25f * (float) Math.exp(-ct * 8));
+            p.glowOval(x, y, r, r * 0.5f, Grad.glow(0x8a1424), 0.35f + 0.25f * (float) Math.exp(-ct * 8));
         }
         c.save();
         c.translate(x, y);
@@ -1080,10 +1109,13 @@ public final class Scene {
         float cx = (v.x0 + v.x1) / 2, cy = (v.y0 + v.y1) / 2;
         float R = (float) Math.hypot(v.x1 - v.x0, v.y1 - v.y0) * 0.5f;
         float beat = 0.88f + 0.12f * (float) Math.sin(clock * 14);
-        Grad.place(vigG, cx, cy, R * (1.05f - 0.3f * k), R * (1.05f - 0.3f * k));
-        p.shade.setShader(vigG);
-        p.shade.setAlpha(Pen.clamp255(k * beat));
-        c.drawRect(v.x0, v.y0, v.x1, v.y1, p.shade);
+        float r = R * (1.05f - 0.3f * k);
+        p.setShade(vigG, Pen.clamp255(k * beat));
+        c.save();
+        c.translate(cx, cy);
+        c.scale(r, r);
+        c.drawRect((v.x0 - cx) / r, (v.y0 - cy) / r, (v.x1 - cx) / r, (v.y1 - cy) / r, p.shade);
+        c.restore();
     }
 
     private LinearGradient heatL, heatR, heatB, bloodL, bloodR, bloodB;
@@ -1105,16 +1137,27 @@ public final class Scene {
             bloodB = Grad.linear(0, 0, 0, -1, 0x99300610, 0x00700a1c);
         }
         LinearGradient gl = blood ? bloodL : heatL, gr = blood ? bloodR : heatR, gb = blood ? bloodB : heatB;
-        Grad.place(gl, v.x0, 0, w, 1);
-        p.shade.setShader(gl);
-        p.shade.setAlpha(Pen.clamp255(a));
-        c.drawRect(v.x0, v.y0, v.x0 + w, v.y1, p.shade);
-        Grad.place(gr, v.x1, 0, w, 1);
-        p.shade.setShader(gr);
-        c.drawRect(v.x1 - w, v.y0, v.x1, v.y1, p.shade);
-        Grad.place(gb, 0, v.y1, 1, 60);
-        p.shade.setShader(gb);
-        c.drawRect(v.x0, v.y1 - 60, v.x1, v.y1, p.shade);
+        int a255 = Pen.clamp255(a);
+        p.setShade(gl, a255);
+        c.save();
+        c.translate(v.x0, 0);
+        c.scale(w, 1);
+        c.drawRect(0, v.y0, 1, v.y1, p.shade);
+        c.restore();
+
+        p.setShade(gr, a255);
+        c.save();
+        c.translate(v.x1, 0);
+        c.scale(w, 1);
+        c.drawRect(-1, v.y0, 0, v.y1, p.shade);
+        c.restore();
+
+        p.setShade(gb, a255);
+        c.save();
+        c.translate(0, v.y1);
+        c.scale(1, 60);
+        c.drawRect(v.x0, -1, v.x1, 0, p.shade);
+        c.restore();
     }
 
     // ---------- 整个场景 ----------
@@ -1153,9 +1196,9 @@ public final class Scene {
             if (ry > top && ry < bot) {
                 c.save();
                 c.translate(0, ry);
-                p.stroke.setStrokeCap(Paint.Cap.BUTT);
+                p.setStrokeCap(Paint.Cap.BUTT);
                 p.stroke(bestDashPath, 0xbfd64848, 2);
-                p.stroke.setStrokeCap(Paint.Cap.ROUND);
+                p.setStrokeCap(Paint.Cap.ROUND);
                 c.restore();
                 if (bestShown != g.best) {
                     bestShown = g.best;
@@ -1197,23 +1240,23 @@ public final class Scene {
             Debris q = g.debris.get(i);
             if (q.y > top - 40 && q.y < bot + 40) Art.debris(p, (float) q.x, (float) q.y, (float) q.w, (float) q.h, (float) q.rot, q.type, (float) q.hot);
         }
-        p.bmp.setAlpha(255);
+        p.setBmpAlpha(255);
         for (int i = 0, n = g.bullets.size(); i < n; i++) {
             Bullet b = g.bullets.get(i);
             float by = ix(b.py, b.y, a);
             if (by > top - 60 && by < bot + 60) {
                 float bx = ix(b.px, b.x, a);
                 if (b.fire) fireball(bx, by, (float) b.vx, (float) b.vy);
-                else sprites.bullet(c, bx, by, p.bmp);
+                else sprites.bullet(c, bx, by, p);
             }
         }
         for (int i = 0, n = g.sparks.size(); i < n; i++) {
             Spark s = g.sparks.get(i);
             if (s.y > top - 20 && s.y < bot + 20) {
-                p.ga = clamp((float) (s.life / s.max), 0, 1);
-                sprites.shape(c, Sprites.SH_STAR, (float) s.x, (float) s.y, 4 / Sprites.SH_R, 0, p.mul(0xffffd93b, 1), p.mul(INK, 1));
+                sprites.sparkStar(c, (float) s.x, (float) s.y, clamp((float) (s.life / s.max), 0, 1), p);
             }
         }
+        p.setBmpAlpha(255);
         p.ga = 1;
         speedLines(d, ix(d.px, d.x, a), ix(d.py, d.y, a));
         // 暗夜斗篷：水墨彗星的尾迹和彗星头（结束后尾迹原地淡掉）

@@ -119,6 +119,27 @@ final class CometArt {
         init();
     }
 
+    void warm(float x, float y, float t) {
+        init();
+        headAt(x, y, 0, -500, t, 1);
+        bloodHeadAt(x, y, 0, -500, t, 1);
+        Path q = paths[0];
+        q.rewind();
+        q.moveTo(0, -0.05f);
+        q.lineTo(1, -0.05f);
+        q.lineTo(1, 0.05f);
+        q.lineTo(0, 0.05f);
+        q.close();
+        Canvas c = p.c;
+        c.save();
+        c.translate(x, y);
+        c.scale(40, 40);
+        for (int k = 0; k < 2; k++) {
+            for (int L = 0; L < NL; L++) p.fillShader(q, grads[k][L], 1);
+        }
+        c.restore();
+    }
+
     private void init() {
         if (grads[0][0] != null) return;
         for (int i = 0; i < NL; i++) {
@@ -186,7 +207,7 @@ final class CometArt {
         double baseXu = g.cometXu[newest];
         float anchorX = active ? hx : (float) g.cometRawX;
 
-        // 采样：从最新往回，每隔一个记录点取一个，直到超过最长年龄
+        // 采样：头部 0.05s 内保留全部记录点保证拐角顺滑，尾段隔一点采一次，直到超过最长年龄
         np = 0;
         if (active) {
             bx[0] = hx;
@@ -196,18 +217,22 @@ final class CometArt {
             age[0] = 0;
             np = 1;
         }
-        for (int k = 0; k < n && np < MAXP; k++) {
+        for (int k = 0; k < n && np < MAXP; ) {
             int i = (newest - k + Game.COMET_N) % Game.COMET_N;
             float a = (float) (now - g.cometT[i]);
             if (a < 0) a = 0;
             if (a > MAX_AGE) break;
-            if (active && np == 1 && a < 0.004f) continue;
+            if (active && np == 1 && a < 0.004f) {
+                k++;
+                continue;
+            }
             bx[np] = anchorX + (float) (g.cometXu[i] - baseXu);
             by[np] = (float) g.cometY[i];
             bvx[np] = (float) g.cometVx[i];
             bvy[np] = (float) g.cometVy[i];
             age[np] = a;
             np++;
+            k += (a < 0.05f ? 1 : 2);
         }
         if (np < 2) {
             if (active) head(kind, st, hx, hy, hvx, hvy, now, fade, W);
@@ -245,8 +270,20 @@ final class CometArt {
             }
             has[L] = false;
             if (m < 2) continue;
-            Path path = paths[L];
-            path.rewind();
+            float dx = lx[m - 1] - lx[0], dy = ly[m - 1] - ly[0];
+            float len2 = dx * dx + dy * dy;
+            if (len2 < 1) continue;
+            float len = (float) Math.sqrt(len2);
+            float degVal = deg((float) Math.atan2(dy, dx));
+            double rad = Math.toRadians(degVal);
+            float cosR = (float) Math.cos(rad), sinR = (float) Math.sin(rad);
+            float invLen = 1f / len;
+            float sx0 = lx[0], sy0 = ly[0];
+            gx0[L] = sx0;
+            gy0[L] = sy0;
+            gLen[L] = len;
+            gDeg[L] = degVal;
+
             int ne = m * 2;
             float invM1 = 1f / (m - 1);
             // 单遍同时写出左右两侧轮廓（左侧 0..m-1，右侧 2m-1..m），切线 / 归一化 / 轮廓宽度计算量减半
@@ -279,18 +316,19 @@ final class CometArt {
                 if (pRx < minX) minX = pRx;
                 if (pRx > maxX) maxX = pRx;
             }
+            // 把顶点转进渐变单位坐标系（原点在 gx0,gy0、沿 gDeg 归一化），画时仅用画布矩阵对齐，不改渐变 localMatrix
+            for (int i = 0; i < ne; i++) {
+                float px = ex[i] - sx0, py = ey[i] - sy0;
+                ex[i] = (px * cosR + py * sinR) * invLen;
+                ey[i] = (-px * sinR + py * cosR) * invLen;
+            }
             // 用中点二次曲线把折线磨圆
+            Path path = paths[L];
+            path.rewind();
             path.moveTo(ex[0], ey[0]);
             for (int i = 1; i < ne - 1; i++) path.quadTo(ex[i], ey[i], (ex[i] + ex[i + 1]) * 0.5f, (ey[i] + ey[i + 1]) * 0.5f);
             path.lineTo(ex[ne - 1], ey[ne - 1]);
             path.close();
-            float dx = lx[m - 1] - lx[0], dy = ly[m - 1] - ly[0];
-            float len = (float) Math.sqrt(dx * dx + dy * dy);
-            if (len < 1) continue;
-            gx0[L] = lx[0];
-            gy0[L] = ly[0];
-            gLen[L] = len;
-            gDeg[L] = (float) Math.toDegrees(Math.atan2(dy, dx));
             has[L] = true;
         }
 
@@ -305,8 +343,12 @@ final class CometArt {
             }
             for (int L = 0; L < NL; L++) {
                 if (!has[L]) continue;
-                Grad.placeRot(gr[L], gx0[L], gy0[L], gLen[L], gLen[L], gDeg[L]);
+                c.save();
+                c.translate(gx0[L], gy0[L]);
+                c.rotate(gDeg[L]);
+                c.scale(gLen[L], gLen[L]);
                 p.fillShader(paths[L], gr[L], fade);
+                c.restore();
             }
             if (off != 0) c.restore();
         }
@@ -340,8 +382,7 @@ final class CometArt {
         Canvas c = p.c;
         float ga0 = p.ga;
         p.ga = ga0 * fade;
-        Grad.place(bloodHalo, x, y + 6, 38, 38);
-        p.circleShader(x, y + 6, 38, bloodHalo, 1);
+        p.glowCircle(x, y + 6, 38, bloodHalo, 1);
         float q = (float) Math.floor(t * 24);
         // 血翼：两扇刀刃般的血晶翎，慢慢扇动，翎尖白热
         float flap = (float) Math.sin(t * 8) * 0.22f;
@@ -363,8 +404,7 @@ final class CometArt {
 
         float flick = 0.85f + 0.15f * Bolt.hash(1.3f, q);
         float R = 28 * flick;
-        Grad.place(bloodGlow, x, y, R, R);
-        p.circleShader(x, y, R, bloodGlow, 1);
+        p.glowCircle(x, y, R, bloodGlow, 1);
         float ang = (float) Math.atan2(vy, vx);
         c.save();
         c.translate(x, y);
@@ -402,12 +442,10 @@ final class CometArt {
         Canvas c = p.c;
         float ga0 = p.ga;
         p.ga = ga0 * fade;
-        Grad.place(inkHalo, x, y + 6, 34, 34);
-        p.circleShader(x, y + 6, 34, inkHalo, 1);
+        p.glowCircle(x, y + 6, 34, inkHalo, 1);
         float pulse = 1 + 0.06f * (float) Math.sin(t * 9);
         float R = 26 * pulse;
-        Grad.place(headGlow, x, y, R, R);
-        p.circleShader(x, y, R, headGlow, 1);
+        p.glowCircle(x, y, R, headGlow, 1);
         float ang = (float) Math.atan2(vy, vx);
         c.save();
         c.translate(x, y);
