@@ -903,6 +903,23 @@ public final class Game {
         addFx(f);
     }
 
+    /** 水墨圆环：和 shockwave 同样的参数，画成一圈毛笔画的“禅圆”（血铠用） */
+    void inkRing(double x, double y, double vr, double w, int col, double flat, double life, double delay) {
+        Fx f = newFx(Fx.INKRING);
+        f.x = x;
+        f.y = y;
+        f.r = 6;
+        f.vr = vr;
+        f.drag = 7;
+        f.w = w;
+        f.flat = flat;
+        f.col = col;
+        f.ph = rnd() * 6.283;
+        f.delay = delay;
+        f.life = life;
+        addFx(f);
+    }
+
     void glow(double x, double y, double r, int col, double life, double delay) {
         Fx f = newFx(Fx.GLOW);
         f.x = x;
@@ -1793,6 +1810,8 @@ public final class Game {
         return r * clamp(left, 0, 1);
     }
 
+    private final float[] wingTmp = new float[DragonWing.O_N];
+
     void dragonTrail(double dt) {
         Hero d = dd;
         double t = d.t;
@@ -1831,10 +1850,17 @@ public final class Game {
         }
         // 翅尖甩出的火星
         int s = rnd() < 0.5 ? -1 : 1;
-        double span = (0.72 + 0.28 * Math.cos(t * 9.5)) * 122 * 1.22;
-        part(rnd() < 0.3 ? Fx.S_STAR : rnd() < 0.5 ? Fx.S_FIRE : Fx.S_DOT, d.x + s * span, d.y - 30 + (rnd() - 0.5) * 14,
-                s * (30 + rnd() * 70), d.vy + 500 + rnd() * 400, 0, 1.4, 2.2 + rnd() * 2.4, (rnd() - 0.5) * 14,
-                EMBER[(int) (rnd() * EMBER.length)], 0.4 + rnd() * 0.35);
+        // 翼尖的真实位置和画面共用同一个拍动模型（DragonWing）；翅膀往下猛压的时候甩得最多
+        float ph = (float) (t * DragonWing.speed(C.DRAGON_T - d.stateT) + roar * 0.6);
+        DragonWing.solve(ph, wingTmp);
+        float pw = DragonWing.power(ph);
+        if (rnd() < 0.25 + 0.75 * pw) {
+            int tip = (int) (rnd() * 3);
+            double tx = d.x + s * (wingTmp[DragonWing.O_TIP + 2 * tip] * DragonWing.K), ty = d.y - 32 + wingTmp[DragonWing.O_TIP + 2 * tip + 1] * DragonWing.K;
+            part(rnd() < 0.3 ? Fx.S_STAR : rnd() < 0.5 ? Fx.S_FIRE : Fx.S_DOT, tx, ty,
+                    s * (30 + rnd() * 70 + 90 * pw), d.vy + 500 + rnd() * 400, 0, 1.4, 2.2 + rnd() * 2.4, (rnd() - 0.5) * 14,
+                    EMBER[(int) (rnd() * EMBER.length)], 0.4 + rnd() * 0.35);
+        }
     }
 
     // ---------- 暗红血铠：披甲化作血魔光遁，沿途一切化作暗红墨粉 ----------
@@ -2152,16 +2178,15 @@ public final class Game {
         dust(x, y, 90, 90, 8, true, 1.6, 0, 0, D, x, y, 0, 0, true);
         ink(x, y, 0, 0, 40, 0x16020a, 0.9, D + 0.3, 0);
         glow(x, y, 80, 0x3a0610, D + 0.05, 0);
-        // 3D 魔气漩涡：上宽下窄的漏斗，一层层斜着看的碎铠环 + 一条盘旋的魔气 + 公转的铠片 + 脚下一汪深潭；
-        // 前半圈在小海星身前、后半圈在身后（所以成对生成），先长出来、越转越快，墨爆前整个收拢进心口
+        // 水墨漩涡：圆形的墨旋——后层是大片淡墨晕染 + 宽淡的螺旋毛笔，前层是窄而浓的螺旋笔触 + 朱红点睛 + 飞白 + 墨点，
+        // 一前一后把小海星裹在中间（所以成对生成），先长出来、越转越快，墨爆前整个收拢进心口
         for (int pass = 0; pass < 2; pass++) {
             Fx v = newFx(pass == 0 ? Fx.VORT : Fx.VORTF);
             v.x = x;
             v.y = y;
-            v.R = 86;
-            v.h = 140;
-            v.n = 7;
-            v.flat = 0.34;
+            v.R = 100;
+            v.n = 5;
+            v.flat = 0.94;
             v.a0 = vortexPhase;
             v.spin = -3.4;
             v.life = D + 0.04;
@@ -2174,11 +2199,11 @@ public final class Game {
             glow(x, y, 70 + 22 * i, i == 2 ? 0xc02a40 : 0x8a1424, 0.2, at);
         }
         // 破墨而出
-        shockwave(x, y, 1150, 16, 0x16020a, 1, 0.7, D);
-        shockwave(x, y, 980, 9, 0x6a0a16, 1, 0.62, D + 0.02);
-        shockwave(x, y, 800, 5, 0xb01c30, 1, 0.55, D + 0.06);
-        shockwave(x, y, 640, 2.4, 0xe0405a, 1, 0.5, D + 0.1);
-        shockwave(x, y + CENTER, 1300, 7, 0x6a0a16, 0.3, 0.6, D);
+        inkRing(x, y, 1150, 16, 0x16020a, 1, 0.7, D);
+        inkRing(x, y, 980, 9, 0x6a0a16, 1, 0.62, D + 0.02);
+        inkRing(x, y, 800, 5, 0xb01c30, 1, 0.55, D + 0.06);
+        inkRing(x, y, 640, 2.4, 0xe0405a, 1, 0.5, D + 0.1);
+        inkRing(x, y + CENTER, 1300, 7, 0x6a0a16, 0.3, 0.6, D);
         glow(x, y, 230, 0x5a0a18, 0.55, D);
         glow(x, y, 100, 0xc02a40, 0.3, D);
         beam(x, y + 60, 110, 950, 0x5a0a18, 0.75, D);
@@ -2208,8 +2233,8 @@ public final class Game {
     void bloodOutFx() {
         Hero d = dd;
         double x = d.x, y = d.y - CENTER;
-        shockwave(x, y, 420, 5, 0xb01c30, 1, 0.4, 0);
-        shockwave(x, y, 260, 2.4, 0xe0405a, 1, 0.34, 0.06);
+        inkRing(x, y, 420, 5, 0xb01c30, 1, 0.4, 0);
+        inkRing(x, y, 260, 2.4, 0xe0405a, 1, 0.34, 0.06);
         glow(x, y, 130, 0x5a0a18, 0.3, 0);
     }
 
@@ -2234,9 +2259,9 @@ public final class Game {
     void bloodEndFx() {
         Hero d = dd;
         double x = d.x, y = d.y - CENTER;
-        shockwave(x, y, 900, 10, 0x4a0812, 1, 0.6, 0);
-        shockwave(x, y, 700, 5, 0xb01c30, 1, 0.52, 0.05);
-        shockwave(x, y, 520, 2.4, 0xe0405a, 1, 0.46, 0.1);
+        inkRing(x, y, 900, 10, 0x4a0812, 1, 0.6, 0);
+        inkRing(x, y, 700, 5, 0xb01c30, 1, 0.52, 0.05);
+        inkRing(x, y, 520, 2.4, 0xe0405a, 1, 0.46, 0.1);
         glow(x, y, 170, 0x5a0a18, 0.45, 0);
         rays(x, y, 22, 0, (TAU * 21) / 22, 180, 4.4, 0x6a0a16, 0.5, 0);
         for (int i = 0; i < 10; i++) {
@@ -2741,7 +2766,9 @@ public final class Game {
         d.trick = kind;
         d.trickT = 0;
         trickRoll = 0;
-        trickDir = d.vx > 25 ? -1 : d.vx < -25 ? 1 : -d.facing; // 向后翻：朝哪边走就往哪边的反方向仰
+        // 弹簧：团身后空翻，朝哪边走就往反方向仰；蹦床：侧翻（像车轮一样朝行进方向滚过去）
+        if (kind == TRICK_TRAMP) trickDir = d.vx > 25 ? 1 : d.vx < -25 ? -1 : d.facing;
+        else trickDir = d.vx > 25 ? -1 : d.vx < -25 ? 1 : -d.facing;
         trickPose = -1;
     }
 
@@ -2774,17 +2801,27 @@ public final class Game {
             flareT = 0;
             pose = -1;
         } else if (t < t1) {
-            // 团身翻腾：前 20% 迅速抱紧，后 25% 放开
             double u = (t - t0) / (t1 - t0);
-            tuckT = smooth(clamp(u / 0.2, 0, 1)) * (1 - smooth(clamp((u - 0.75) / 0.25, 0, 1)));
-            flareT = 0;
-            pose = 0.9;
-            roll = ease2(u) * C.TRICK_TURNS[k] * TAU;
+            if (d.trick == TRICK_TRAMP) {
+                // 侧翻：身体始终舒展成星形，像一只展开的车轮在空中轻盈地滚一整圈。
+                // 转速几乎匀速、只在头尾柔和过渡（u - sin(2πu)/2π），手脚不抱团，所以看起来是飘着转，而不是猛地一翻
+                tuckT = 0;
+                flareT = smooth(clamp(u / 0.16, 0, 1)) * 0.92;
+                pose = -0.55;
+                roll = (u - Math.sin(TAU * u) / TAU) * C.TRICK_TURNS[k] * TAU;
+            } else {
+                // 团身翻腾：前 20% 迅速抱紧，后 25% 放开
+                tuckT = smooth(clamp(u / 0.2, 0, 1)) * (1 - smooth(clamp((u - 0.75) / 0.25, 0, 1)));
+                flareT = 0;
+                pose = 0.9;
+                roll = ease2(u) * C.TRICK_TURNS[k] * TAU;
+            }
         } else {
             // 亮相：翻腾已经转满整数圈，四肢向外舒展，停一小会儿再收
             double u = clamp((t - t1) / (t2 - t1), 0, 1);
             tuckT = 0;
-            flareT = smooth(clamp(u / 0.3, 0, 1)) * (1 - smooth(clamp((u - 0.7) / 0.3, 0, 1)));
+            flareT = d.trick == TRICK_TRAMP ? 0.92 * (1 - smooth(clamp((u - 0.45) / 0.55, 0, 1)))
+                    : smooth(clamp(u / 0.3, 0, 1)) * (1 - smooth(clamp((u - 0.7) / 0.3, 0, 1)));
             pose = -0.85;
             roll = C.TRICK_TURNS[k] * TAU;
             if (t >= t2) {
@@ -3444,6 +3481,7 @@ public final class Game {
                         f.r += 150 * dt * Math.max(0.15, f.life / f.max);
                         break;
                     case Fx.SHOCK:
+                    case Fx.INKRING:
                         f.vr *= Math.exp(-f.drag * dt);
                         f.r += f.vr * dt;
                         break;

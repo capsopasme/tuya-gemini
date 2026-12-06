@@ -651,7 +651,8 @@ public final class Sim {
                 }
             }
             double turns = Math.abs(rollSum) / (2 * Math.PI);
-            if (!(maxTuck > 0.8)) fails.add("体操动作应有团身，最大 tuck=" + maxTuck);
+            if (kind == 1 && !(maxTuck > 0.8)) fails.add("弹簧的后空翻应有团身，最大 tuck=" + maxTuck);
+            if (kind == 2 && maxTuck > 0.2) fails.add("蹦床的侧翻身体应一直舒展、不团身，最大 tuck=" + maxTuck);
             if (!(maxFlare > 0.8)) fails.add("体操动作应有展开亮相，最大 flare=" + maxFlare);
             if (!ended) fails.add("体操动作应在空中结束");
             if (Math.abs(turns - C.TRICK_TURNS[kind - 1]) > 0.35) fails.add("体操动作翻腾圈数应约 " + C.TRICK_TURNS[kind - 1] + "，实际 " + turns);

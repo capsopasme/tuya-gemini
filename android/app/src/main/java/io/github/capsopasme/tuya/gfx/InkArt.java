@@ -1,0 +1,267 @@
+package io.github.capsopasme.tuya.gfx;
+
+import static io.github.capsopasme.tuya.gfx.Art.TAU;
+import static io.github.capsopasme.tuya.gfx.Pen.clamp;
+import static io.github.capsopasme.tuya.gfx.Pen.lerp;
+
+import android.graphics.Canvas;
+import android.graphics.Path;
+import android.graphics.RadialGradient;
+
+import io.github.capsopasme.tuya.game.Fx;
+
+/**
+ * 暗红血铠的水墨特效：入魔的圆形漩涡和各处的圆环，都不再是干巴巴的线条，而是一笔一笔的“墨”：
+ *   - 笔触：每一笔都是两头尖、中间鼓的毛笔字形（用多边形填出来），而不是等宽的线；
+ *   - 层次：同一笔分三层叠（淡墨铺底 → 中墨 → 浓墨压芯），像一笔里有浓淡干湿；外面再晕一圈宽而淡的“水渍”；
+ *   - 飞白：浓墨旁边断断续续的细丝，像笔锋扫过干纸；
+ *   - 墨点：被甩出去的几颗飞溅的墨点；
+ *   - 留白：漩涡正中间不涂，给小海星留出一块空地。
+ * 漩涡（VORT / VORTF）：背后一层大面积的淡墨晕染 + 宽而淡的螺旋笔触（画在小海星身后），
+ * 身前一层更窄更浓的螺旋笔触 + 红色点睛的细笔 + 飞白 + 墨点（画在身前），前后两层就把人裹在墨里；先长出来、越转越快，临近墨爆时收拢。
+ * 圆环（INKRING）：一圈“禅圆”——四笔重叠的毛笔弧，每笔浓淡不同，外面一圈水晕，周围溅着墨点，随扩张慢慢变细、变淡。
+ * 性能：所有笔触合并进几条复用的路径，每个效果每帧约 8~10 次 drawPath / 圆盘，不分配对象。
+ */
+final class InkArt {
+    private InkArt() {}
+
+    private static final int M = 14; // 一条螺旋笔触的采样点数
+    private static final float[] PX = new float[M + 1], PY = new float[M + 1], NX = new float[M + 1], NY = new float[M + 1], HW = new float[M + 1];
+    private static final Path L1 = new Path(), L2 = new Path(), L3 = new Path(), DRY = new Path(), HALO = new Path(), ACC = new Path();
+
+    private static float easeOut(float u) {
+        u = clamp(u, 0, 1);
+        return 1 - (1 - u) * (1 - u) * (1 - u);
+    }
+
+    private static float smooth(float u) {
+        u = clamp(u, 0, 1);
+        return u * u * (3 - 2 * u);
+    }
+
+    private static float frac(float x) {
+        return x - (float) Math.floor(x);
+    }
+
+    // ---------------------------------------------------------------- 圆环（禅圆）
+
+    /** 笔触的“粗细曲线”：两头尖、中间鼓，略偏向起笔那头（起笔重、收笔轻） */
+    private static float brush(float q) {
+        return (float) (Math.pow(Math.sin(Math.PI * clamp(q, 0, 1)), 0.6) * (1.12 - 0.3 * q));
+    }
+
+    /** 一条毛笔弧：沿着略带抖动的圆（半径 r，抖动 amp，种子 seed）从 a0 走 span 弧度，最宽 hw；同时往三层路径里各填一份（宽度 1 / 0.62 / 0.3） */
+    private static void ringStroke(float r, float hw, float a0, float span, float seed) {
+        int m = Math.max(6, (int) Math.ceil(Math.abs(span) / 0.14f));
+        for (int pass = 0; pass < 3; pass++) {
+            Path path = pass == 0 ? L1 : pass == 1 ? L2 : L3;
+            float k = pass == 0 ? 1 : pass == 1 ? 0.62f : 0.3f;
+            for (int side = 0; side < 2; side++) {
+                for (int jj = 0; jj <= m; jj++) {
+                    int j = side == 0 ? jj : m - jj;
+                    float q = (float) j / m, a = a0 + span * q;
+                    float rr = r * (1 + 0.02f * (float) Math.sin(3 * a + seed) + 0.012f * (float) Math.sin(7 * a + 2 * seed));
+                    float h = hw * k * brush(q) * (0.8f + 0.2f * (float) Math.sin(a * 2 + seed * 1.7f));
+                    float rad = rr + (side == 0 ? h : -h);
+                    float px = (float) Math.cos(a) * rad, py = (float) Math.sin(a) * rad;
+                    if (jj == 0 && side == 0) path.moveTo(px, py);
+                    else path.lineTo(px, py);
+                }
+            }
+            path.close();
+        }
+    }
+
+    /**
+     * 一圈水墨圆环。cx, cy = 中心，r = 当前半径，w = 笔的粗细（沿用原来冲击波的 stroke 宽度），
+     * col = 墨色，al = 剩余寿命 0..1，flat = 椭圆扁度（<1 = 躺在地上的环）。
+     */
+    static void ring(Pen p, float cx, float cy, float r, float w, int col, float al, float flat, float seed) {
+        if (r < 2 || al <= 0.01f) return;
+        Canvas c = p.c;
+        float fade = Math.min(1, al * 1.5f);
+        float hw = Math.max(1.7f, w * 0.95f) * (0.3f + 0.7f * al);
+        c.save();
+        c.translate(cx, cy);
+        if (flat != 1) c.scale(1, flat);
+        p.ga = 1;
+        // 外圈的水晕：整圈一条宽而淡的墨渍（两层，外淡内稍深），略有起伏
+        Path h = HALO;
+        h.rewind();
+        int steps = 40;
+        for (int j = 0; j <= steps; j++) {
+            float a = TAU * j / steps;
+            float rr = r * (1 + 0.025f * (float) Math.sin(3 * a + seed) + 0.015f * (float) Math.sin(5 * a - seed));
+            float px = (float) Math.cos(a) * rr, py = (float) Math.sin(a) * rr;
+            if (j == 0) h.moveTo(px, py);
+            else h.lineTo(px, py);
+        }
+        h.close();
+        // 四层由宽到窄、逐层加深：边缘是一点点羽化开的，不是一条硬边的灰带
+        p.stroke(h, Pen.rgba(col, 0.03f * fade), hw * 9 + 16);
+        p.stroke(h, Pen.rgba(col, 0.045f * fade), hw * 6 + 10);
+        p.stroke(h, Pen.rgba(col, 0.06f * fade), hw * 3.8f + 5);
+        p.stroke(h, Pen.rgba(col, 0.085f * fade), hw * 2.2f + 2);
+        // 四笔毛笔弧，首尾相接又略有重叠；相邻两笔半径错开一点，叠出墨色的层次
+        L1.rewind();
+        L2.rewind();
+        L3.rewind();
+        float base = seed * 1.3f;
+        for (int k = 0; k < 4; k++) {
+            float a0 = base + k * TAU / 4 - 0.12f;
+            ringStroke(r + ((k & 1) == 0 ? 1.4f : -1.4f) * (0.5f + hw * 0.15f), hw * (0.8f + 0.25f * ((k * 5) % 3) / 2f), a0, TAU / 4 * 1.22f, seed + k * 1.9f);
+        }
+        p.fill(L1, Pen.rgba(col, 0.32f * fade));
+        p.fill(L2, Pen.rgba(col, 0.42f * fade));
+        p.fill(L3, Pen.rgba(col, 0.62f * fade));
+        // 飞白：浓笔外侧断断续续的细丝
+        Path d = DRY;
+        d.rewind();
+        for (int k = 0; k < 5; k++) {
+            float a0 = base * 0.7f + k * 1.31f + 0.3f;
+            float rr = r + hw * (1.1f + 0.35f * (k % 3));
+            for (int j = 0; j <= 6; j++) {
+                float a = a0 + 0.07f * j * (1 + (k & 1));
+                float px = (float) Math.cos(a) * rr, py = (float) Math.sin(a) * rr;
+                if (j == 0) d.moveTo(px, py);
+                else d.lineTo(px, py);
+            }
+        }
+        p.stroke(d, Pen.rgba(col, 0.5f * fade), 1f);
+        // 飞溅的墨点
+        if (al > 0.12f) {
+            for (int i = 0; i < 9; i++) {
+                float a = seed * 3.1f + i * 0.71f + 0.4f * (float) Math.sin(i * 2.3f + seed);
+                float dist = r + hw + 3 + frac(i * 0.381f + seed) * (10 + 18 * (1 - al));
+                float rad = (0.8f + 2.2f * frac(i * 0.618f + seed * 0.37f)) * (0.5f + 0.5f * al);
+                p.circle((float) Math.cos(a) * dist, (float) Math.sin(a) * dist, rad, Pen.rgba(col, 0.78f * fade));
+            }
+        }
+        c.restore();
+    }
+
+    // ---------------------------------------------------------------- 圆形漩涡
+
+    /** 一条螺旋笔触：中心线 = 半径从 r0 到 r1、角度从 th0 起一路转 sweep；hw = 最宽半宽。三层宽度（1 / 0.62 / 0.3）填进 L1 / L2 / L3 */
+    private static void arm(float r0, float r1, float th0, float sweep, float hw) {
+        for (int j = 0; j <= M; j++) {
+            float q = (float) j / M;
+            float r = lerp(r0, r1, q), th = th0 + sweep * q;
+            PX[j] = (float) Math.cos(th) * r;
+            PY[j] = (float) Math.sin(th) * r;
+            float qq = clamp(q * 0.94f + 0.03f, 0, 1);
+            HW[j] = hw * (float) Math.pow(Math.sin(Math.PI * qq), 0.7) * (0.4f + 0.6f * q);
+        }
+        for (int j = 0; j <= M; j++) {
+            int a = Math.max(0, j - 1), b = Math.min(M, j + 1);
+            float tx = PX[b] - PX[a], ty = PY[b] - PY[a];
+            float l = (float) Math.sqrt(tx * tx + ty * ty);
+            if (l < 1e-4f) l = 1;
+            NX[j] = -ty / l;
+            NY[j] = tx / l;
+        }
+        for (int pass = 0; pass < 3; pass++) {
+            Path path = pass == 0 ? L1 : pass == 1 ? L2 : L3;
+            float k = pass == 0 ? 1 : pass == 1 ? 0.62f : 0.3f;
+            for (int side = 0; side < 2; side++) {
+                for (int jj = 0; jj <= M; jj++) {
+                    int j = side == 0 ? jj : M - jj;
+                    float sg = side == 0 ? 1 : -1;
+                    float x = PX[j] + NX[j] * HW[j] * k * sg, y = PY[j] + NY[j] * HW[j] * k * sg;
+                    if (jj == 0 && side == 0) path.moveTo(x, y);
+                    else path.lineTo(x, y);
+                }
+            }
+            path.close();
+        }
+    }
+
+    /**
+     * f：x, y = 身体中心，R = 漩涡半径，n = 笔触数，flat = 椭圆扁度，a0 = 起始相位，spin = 转速。
+     * front = 只画前层（小海星身前：窄而浓）还是后层（身后：宽而淡 + 大片晕染）。
+     */
+    static void vortex(Pen p, Fx f, boolean front) {
+        float al = clamp((float) (f.life / f.max), 0, 1);
+        float u = 1 - al;
+        int n = Math.max(3, Math.min(8, f.n));
+        float cx = (float) f.x, cy = (float) f.y, flat = (float) f.flat, R = (float) f.R;
+        float grow = easeOut(u / 0.28f);
+        float collapse = smooth((u - 0.78f) / 0.22f);
+        float s = grow * (1 - 0.88f * collapse);
+        float fade = Math.min(1, u * 7) * (1 - 0.7f * collapse * collapse);
+        float t = u * (float) f.max;
+        float rot = (float) f.a0 + (float) f.spin * t * (1 + 1.6f * u);
+        if (fade <= 0.01f || s <= 0.02f) return;
+        float Rs = R * s;
+        Canvas c = p.c;
+        c.save();
+        c.translate(cx, cy);
+        if (flat != 1) c.scale(1, flat);
+        p.ga = 1;
+        if (!front) {
+            // ① 大面积的淡墨晕染：三团不同浓淡的墨在不同方位化开，慢慢绕着转
+            for (int k = 0; k < 3; k++) {
+                float a = rot * 0.5f + k * 2.1f, off = Rs * 0.3f;
+                float rr = Rs * (0.95f - 0.12f * k);
+                RadialGradient g = Grad.glow(k == 0 ? 0x16020a : k == 1 ? 0x3a0610 : 0x6a0a16);
+                float gx = (float) Math.cos(a) * off, gy = (float) Math.sin(a) * off;
+                Grad.place(g, gx, gy, rr, rr);
+                p.circleShader(gx, gy, rr, g, (0.24f - 0.05f * k) * fade);
+            }
+            // ② 墨圈：两道宽而淡的水渍环，边缘一圈稍深（墨在纸上洇开的那条边）
+            for (int k = 0; k < 2; k++) {
+                float rr = Rs * (0.62f + 0.3f * k);
+                p.ovalStroke(0, 0, rr, rr, Pen.rgba(0x16020a, 0.05f * fade), 18);
+                p.ovalStroke(0, 0, rr, rr, Pen.rgba(0x3a0610, 0.07f * fade), 8);
+                p.ovalStroke(0, 0, rr, rr, Pen.rgba(0x6a0a16, 0.13f * fade), 1.6f);
+            }
+            // ③ 宽而淡的螺旋笔触（淡墨，远景）
+            L1.rewind();
+            L2.rewind();
+            L3.rewind();
+            for (int k = 0; k < n; k++) arm(Rs * 0.2f, Rs * 1.02f, rot * 0.8f + k * TAU / n, 2.3f, Rs * 0.2f);
+            p.fill(L1, Pen.rgba(0x3a0610, 0.14f * fade));
+            p.fill(L2, Pen.rgba(0x2a0510, 0.16f * fade));
+            p.fill(L3, Pen.rgba(0x16020a, 0.2f * fade));
+        } else {
+            // ④ 近景：窄而浓的螺旋笔触，转向和远景错开，三层叠出浓淡
+            L1.rewind();
+            L2.rewind();
+            L3.rewind();
+            DRY.rewind();
+            ACC.rewind();
+            for (int k = 0; k < n; k++) {
+                float th0 = rot * 1.15f + (k + 0.5f) * TAU / n;
+                arm(Rs * 0.32f, Rs * 0.98f, th0, 2.0f, Rs * 0.115f);
+                // 飞白：沿着这一笔的外侧、断断续续的两段细丝
+                for (int seg = 0; seg < 2; seg++) {
+                    int j0 = seg == 0 ? 3 : 9, j1 = seg == 0 ? 7 : 13;
+                    for (int j = j0; j <= j1; j++) {
+                        float x = PX[j] + NX[j] * HW[j] * 1.25f, y = PY[j] + NY[j] * HW[j] * 1.25f;
+                        if (j == j0) DRY.moveTo(x, y);
+                        else DRY.lineTo(x, y);
+                    }
+                }
+            }
+            p.fill(L1, Pen.rgba(0x16020a, 0.3f * fade));
+            p.fill(L2, Pen.rgba(0x16020a, 0.4f * fade));
+            p.fill(L3, Pen.rgba(0x16020a, 0.62f * fade));
+            p.stroke(DRY, Pen.rgba(0x16020a, 0.55f * fade), 1.1f);
+            // ⑤ 点睛的朱红细笔：三条，盘在浓墨外侧
+            L1.rewind();
+            L2.rewind();
+            L3.rewind();
+            for (int k = 0; k < 3; k++) arm(Rs * 0.4f, Rs * 1.08f, rot * 1.3f + k * TAU / 3 + 0.6f, 2.6f, Rs * 0.05f);
+            p.fill(L1, Pen.rgba(0xb01c30, 0.5f * fade));
+            p.fill(L3, Pen.rgba(0xe0405a, 0.7f * fade));
+            // ⑥ 甩出去的墨点，绕着转
+            for (int k = 0; k < 14; k++) {
+                float q = frac(k * 0.37f + 0.1f);
+                float a = rot * (1.5f + (k % 3) * 0.3f) * ((k & 1) == 0 ? 1 : -1) + k * 2.399f;
+                float r = Rs * (0.3f + 0.85f * q);
+                p.circle((float) Math.cos(a) * r, (float) Math.sin(a) * r, (0.9f + (k % 3) * 0.8f) * Math.max(0.4f, s), Pen.rgba(k % 5 == 0 ? 0x8a1424 : 0x16020a, 0.8f * fade));
+            }
+        }
+        c.restore();
+    }
+}

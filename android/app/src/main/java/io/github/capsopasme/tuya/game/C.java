@@ -74,10 +74,10 @@ public final class C {
     public static final double BLINK_SHIELD_T = 1.6;
     // 体操动作：踩弹簧 / 蹦床起跳后，身体按这个时间表做动作（秒，从起跳算起）：
     // [0, T_STRETCH] 伸展蹬地 -> [T_STRETCH, T_OPEN] 团身翻腾（弹簧 1 周、蹦床 2 周）-> [T_OPEN, T_END] 张开成大字“亮相”并停顿 -> 之后手臂舒展着飘下来
-    public static final double[] TRICK_STRETCH = {0.12, 0.14};
-    public static final double[] TRICK_OPEN = {0.62, 0.84};
-    public static final double[] TRICK_END = {1.0, 1.32};
-    public static final double[] TRICK_TURNS = {1, 2};
+    public static final double[] TRICK_STRETCH = {0.12, 0.12};
+    public static final double[] TRICK_OPEN = {0.62, 1.0};
+    public static final double[] TRICK_END = {1.0, 1.4};
+    public static final double[] TRICK_TURNS = {1, 1};
     // 暗红血铠：与赤焰飞龙并列的顶级道具（约 8000 分）。化作暗红光遁，沿途一切化作墨粉：怪物、黑洞、平台
     public static final double BLOOD_V = 2400;
     public static final double BLOOD_T = 7.7;

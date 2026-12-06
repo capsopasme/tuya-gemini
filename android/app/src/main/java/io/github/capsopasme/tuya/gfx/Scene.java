@@ -337,6 +337,9 @@ public final class Scene {
                     p.ga = al * 0.6f;
                     p.ovalStroke(fx, fy - 2, (float) f.r * 1.6f, (float) f.r * 0.45f, 0xcc467864, 2.2f);
                     break;
+                case Fx.INKRING:
+                    InkArt.ring(p, fx, fy - 2, (float) f.r, (float) f.w, f.col, al, (float) f.flat, (float) f.ph);
+                    break;
                 case Fx.SHOCK:
                     p.ga = Math.min(1, al * 1.4f);
                     p.ovalStroke(fx, fy - 2, (float) f.r, (float) (f.r * f.flat), 0xff000000 | f.col, (float) f.w * (0.25f + 0.75f * al));
@@ -397,7 +400,7 @@ public final class Scene {
                     break;
                 case Fx.VORT:
                 case Fx.VORTF:
-                    Vortex3D.draw(p, f, k == Fx.VORTF, (float) clock);
+                    InkArt.vortex(p, f, k == Fx.VORTF);
                     break;
                 case Fx.SPIRAL: {
                     float e = 1 - (float) Math.pow(1 - Math.min(1, u * 1.5f), 3);

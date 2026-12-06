@@ -11,6 +11,7 @@ import android.graphics.Path;
 import android.graphics.RadialGradient;
 
 import io.github.capsopasme.tuya.game.C;
+import io.github.capsopasme.tuya.game.DragonWing;
 import io.github.capsopasme.tuya.game.Game;
 import io.github.capsopasme.tuya.game.Hero;
 
@@ -28,11 +29,11 @@ final class DragonArt {
     static final float NECK_Y = -50;
     /** 走到屏幕边缘时另一侧也要画一份的边距（翅膀很宽） */
     static final float EDGE = 160;
-    static final float WING_K = 1.22f; // 翅膀整体放大
+    static final float WING_K = DragonWing.K; // 翅膀整体放大
 
     // 配色：黑曜石 → 暗红 → 熔岩橙 → 白热
-    static final int OBS0 = 0xff12060b, OBS1 = 0xff2a0c13, OBS2 = 0xff4a1319, OBS3 = 0xff7e2a1e;
-    static final int EMB = 0xffff7a1e, HOT = 0xffffb43c, WHT = 0xfffff2c8;
+    static final int OBS0 = 0xff8a0c1a, OBS1 = 0xffb8141f, OBS2 = 0xffe02a20, OBS3 = 0xffff6a24;
+    static final int EMB = 0xffff8a1e, HOT = 0xffffc23c, WHT = 0xfffff2c8;
 
     private final Pen p;
     private final float[] sx = new float[N], sy = new float[N];
@@ -61,88 +62,15 @@ final class DragonArt {
     }
 
     // 预构建的静态 Path（翅膜 / 翅缘 / 筋络 / 翼骨 / 指骨 / 爪 / 肘刺 / 折痕、头骨 / 眉骨 / 犄角 / 腮刺 / 獠牙……），Skia 直接复用 GPU 细分缓存
-    private static Path wingMemPath, wingEdgePath, wingVeinPath, wingArmPath, wingFingerPath, wingClawPath, wingElbowPath, wingFoldPath, legClawsPath;
+    private static Path legClawsPath;
+    // 翅膀每帧按拍动相位重建（复用同一批 Path，不分配对象）；左右翅膀同姿态镜像，所以一帧只建一次
+    private final Path wMem = new Path(), wEdge = new Path(), wVein = new Path(), wArm = new Path(), wFinger = new Path(), wClaw = new Path(), wElbow = new Path(), wFold = new Path();
+    private final float[] wj = new float[DragonWing.O_N], wt = new float[DragonWing.O_N];
+    private float wLit, wPower, phNow;
     private static Path headSubHorns, headMainHorns, headHornRidges, headFrills, headSkull, headScales, headEyeTrails, headBrows, headStar, headFangs;
-
-    // 一只右翅膀（翼根在原点，向 +x 张开；左翅膀镜像）：肩 -> 肘（带刺）-> 腕（带爪），腕上四根指骨撑开翼膜，前缘一根最长、像刀锋一样前探
-    private static final float[] EL = {27, -22}, WR = {64, -32};
-    private static final float[][] TIPS = {{114, -66}, {127, -16}, {109, 30}, {76, 58}};
-    private static final float[][] SCALLOP = {{94, -34}, {92, 8}, {72, 34}, {38, 36}};
-    private static final float[] ROOT = {8, 46};
 
     private static void initPaths() {
         if (headStar != null) return;
-        // 翼膜轮廓：肩 -> 肘 -> 腕 -> 前缘长指尖 -> 一路凹进去的翅缘 -> 翼根
-        Path m = new Path();
-        m.moveTo(0, 0);
-        m.lineTo(EL[0], EL[1]);
-        m.lineTo(WR[0], WR[1]);
-        m.lineTo(TIPS[0][0], TIPS[0][1]);
-        for (int i = 1; i < 4; i++) m.quadTo(SCALLOP[i - 1][0], SCALLOP[i - 1][1], TIPS[i][0], TIPS[i][1]);
-        m.quadTo(SCALLOP[3][0], SCALLOP[3][1], ROOT[0], ROOT[1]);
-        m.close();
-        wingMemPath = m;
-
-        // 只有“翅缘”那一圈（烧得发亮的那条线）
-        Path e = new Path();
-        e.moveTo(TIPS[0][0], TIPS[0][1]);
-        for (int i = 1; i < 4; i++) e.quadTo(SCALLOP[i - 1][0], SCALLOP[i - 1][1], TIPS[i][0], TIPS[i][1]);
-        e.quadTo(SCALLOP[3][0], SCALLOP[3][1], ROOT[0], ROOT[1]);
-        wingEdgePath = e;
-
-        // 熔岩一样的筋络：从腕出发，沿着指骨之间的方向流向翅缘
-        Path v = new Path();
-        for (int i = 0; i < 4; i++) {
-            float tx = lerp(TIPS[i][0], i < 3 ? TIPS[i + 1][0] : ROOT[0], 0.5f), ty = lerp(TIPS[i][1], i < 3 ? TIPS[i + 1][1] : ROOT[1], 0.5f);
-            v.moveTo(lerp(WR[0], tx, 0.22f), lerp(WR[1], ty, 0.22f));
-            v.quadTo(lerp(WR[0], SCALLOP[i][0], 0.62f), lerp(WR[1], SCALLOP[i][1], 0.62f) + 5, lerp(tx, SCALLOP[i][0], 0.55f), lerp(ty, SCALLOP[i][1], 0.55f));
-        }
-        // 翼根往外也有两道
-        v.moveTo(10, 8);
-        v.quadTo(30, 4, 56, 22);
-        v.moveTo(8, 22);
-        v.quadTo(26, 26, 46, 38);
-        wingVeinPath = v;
-
-        Path ab = new Path();
-        ab.moveTo(0, 0);
-        ab.lineTo(EL[0], EL[1]);
-        ab.lineTo(WR[0], WR[1]);
-        wingArmPath = ab;
-
-        Path fb = new Path();
-        for (int i = 0; i < 4; i++) {
-            fb.moveTo(WR[0], WR[1]);
-            fb.lineTo(TIPS[i][0], TIPS[i][1]);
-        }
-        wingFingerPath = fb;
-
-        // 腕上的钩爪（朝前）
-        Path wc = new Path();
-        wc.moveTo(WR[0] - 3, WR[1] - 1);
-        wc.quadTo(WR[0] + 1, WR[1] - 13, WR[0] + 12, WR[1] - 21);
-        wc.quadTo(WR[0] + 6, WR[1] - 9, WR[0] + 4, WR[1] + 2);
-        wc.close();
-        wingClawPath = wc;
-
-        // 肘上的尖刺
-        Path el = new Path();
-        el.moveTo(EL[0] - 4, EL[1] - 1);
-        el.quadTo(EL[0] - 1, EL[1] - 11, EL[0] + 5, EL[1] - 20);
-        el.quadTo(EL[0] + 4, EL[1] - 8, EL[0] + 5, EL[1] + 1);
-        el.close();
-        wingElbowPath = el;
-
-        // 翼膜上的暗色折痕：间隔着的两块翼面压暗，看起来像撑开的皮膜有起伏
-        Path fo = new Path();
-        for (int i = 1; i < 4; i += 2) {
-            fo.moveTo(WR[0], WR[1]);
-            fo.lineTo(TIPS[i][0], TIPS[i][1]);
-            fo.quadTo(SCALLOP[i][0], SCALLOP[i][1], TIPS[i + 1 > 3 ? 3 : i + 1][0], TIPS[i + 1 > 3 ? 3 : i + 1][1]);
-            fo.close();
-        }
-        wingFoldPath = fo;
-
         Path lc = new Path();
         for (int j = -1; j <= 1; j++) {
             lc.moveTo(j * 2.8f - 1.4f, 10);
@@ -331,11 +259,14 @@ final class DragonArt {
         }
         buildBodyRibbon();
 
-        float flapSpeed = left < 1 ? lerp(5, 9.5f, clamp(left, 0, 1)) : 9.5f;
-        float ph = t * flapSpeed + roar * 0.6f;
+        float ph = t * (float) DragonWing.speed(left) + roar * 0.6f;
+        phNow = ph;
+        buildWing(ph);
+        // 身体随拍动起伏：翅膀压到底时身子被托起来，抬到顶时往下沉一点
+        float bob = 4.5f * DragonWing.flap(ph - 0.3f);
 
         c.save();
-        c.translate(x, y);
+        c.translate(x, y + bob);
         if (k != 1) c.scale(k, k, 0, -30);
         float ga0 = p.ga;
 
@@ -343,19 +274,19 @@ final class DragonArt {
         c.save();
         c.translate(26, 46);
         c.scale(1.06f, 1.06f);
-        for (int s = -1; s <= 1; s += 2) wing(s, sx[2] + s * SR[2] * 0.6f, sy[2], ph, t, true);
+        for (int s = -1; s <= 1; s += 2) wing(s, sx[2] + s * SR[2] * 0.6f, sy[2], t, true);
         p.fill(body, 0x30000000);
         c.restore();
 
         // ---- 背后的光晕：外圈暗红、内圈熔橙，随呼吸起伏，咆哮时炸亮 ----
         if (aura == null)
-            aura = Grad.radial(0, 0, 1, new int[]{0x99ff6a1a, 0x59d8280e, 0x1fa01008, 0x00a01008}, new float[]{0, 0.4f, 0.75f, 1});
+            aura = Grad.radial(0, 0, 1, new int[]{0xa6ff8a2a, 0x66ff3a1a, 0x24e01810, 0x00e01810}, new float[]{0, 0.4f, 0.75f, 1});
         float ar = 104 + (float) Math.sin(t * 6) * 5 + roar * 22;
         Grad.place(aura, 0, -24, ar, ar);
         p.circleShader(0, -24, ar, aura, 0.82f + 0.18f * roar);
 
         // ---- 翅膀 ----
-        for (int s = -1; s <= 1; s += 2) wing(s, sx[2] + s * SR[2] * 0.6f, sy[2], ph, t, false);
+        for (int s = -1; s <= 1; s += 2) wing(s, sx[2] + s * SR[2] * 0.6f, sy[2], t, false);
 
         // ---- 四只爪子收在身子下面 ----
         legs(3, 1.1f);
@@ -369,7 +300,7 @@ final class DragonArt {
         band(1.5f, 0, OBS1);
         band(1.0f, -0.05f, OBS2);
         band(0.52f, -0.26f, OBS3);
-        band(0.17f, -0.34f, 0xb8e0702e);
+        band(0.17f, -0.34f, 0xd8ffb050);
         seams(t);
         // 心口的一团热：胸前（肩下面）有一颗跳动的熔岩核心，光透过鳞缝
         if (heartGlow == null) heartGlow = Grad.radial(0, 0, 1, new int[]{0xccffa040, 0x66ff5a1a, 0x00ff5a1a}, new float[]{0, 0.45f, 1});
@@ -394,9 +325,9 @@ final class DragonArt {
             spineHi.moveTo(cx - r * 0.5f, cy - r * 0.2f);
             spineHi.lineTo(tipx, tipy - 0.6f);
         }
-        p.fillInk(spineA, 0xff1c0a10, 1.3f);
-        p.fillInk(spineB, 0xff2c1018, 1.3f);
-        p.stroke(spineHi, 0xd9ff8a34, 1f);
+        p.fillInk(spineA, 0xff4a0810, 1.3f);
+        p.fillInk(spineB, 0xff68101a, 1.3f);
+        p.stroke(spineHi, 0xe6ffc060, 1f);
 
         // ---- 头：先画嘴里喷出来的火（压在头下面），再画头 ----
         float hx = sx[0], hy = sy[0];
@@ -472,7 +403,7 @@ final class DragonArt {
         if (ink) {
             p.stroke(lp, INK, 5.2f);
         } else {
-            if (tailGrad == null) tailGrad = Grad.linear(0, -6, 0, 29, new int[]{0xff2a0c13, 0xff6a1a1c, 0xffff7a1e, 0xffffd070}, new float[]{0, 0.4f, 0.8f, 1});
+            if (tailGrad == null) tailGrad = Grad.linear(0, -6, 0, 29, new int[]{0xff8a0c1a, 0xffe02a20, 0xffff8a1e, 0xffffe070}, new float[]{0, 0.4f, 0.8f, 1});
             p.fillShader(lp, tailGrad, 1);
             p.stroke(lp, Pen.rgba(0xff9a3a, 0.9f), 1.1f);
             lp = p.begin();
@@ -500,48 +431,149 @@ final class DragonArt {
         }
     }
 
-    private void wing(int s, float x, float y, float ph, float t, boolean shadow) {
+    /** 按拍动相位 ph 把一只右翅膀（翼根在原点）的各个 Path 重建出来 */
+    private void buildWing(float ph) {
+        float[] j = wj;
+        DragonWing.solve(ph, j);
+        final int T = DragonWing.O_TIP, S = DragonWing.O_SC, R = DragonWing.O_ROOT;
+        float ex = j[DragonWing.O_EL], ey = j[DragonWing.O_EL + 1], wx = j[DragonWing.O_WR], wy = j[DragonWing.O_WR + 1];
+        // 翼膜轮廓：肩 -> 肘 -> 腕 -> 前缘长指尖 -> 一路凹进去的翅缘 -> 翼根
+        Path m = wMem;
+        m.rewind();
+        m.moveTo(0, 0);
+        m.lineTo(ex, ey);
+        m.lineTo(wx, wy);
+        m.lineTo(j[T], j[T + 1]);
+        for (int i = 1; i < 4; i++) m.quadTo(j[S + 2 * i - 2], j[S + 2 * i - 1], j[T + 2 * i], j[T + 2 * i + 1]);
+        m.quadTo(j[S + 6], j[S + 7], j[R], j[R + 1]);
+        m.close();
+        // 翅缘一圈
+        Path e = wEdge;
+        e.rewind();
+        e.moveTo(j[T], j[T + 1]);
+        for (int i = 1; i < 4; i++) e.quadTo(j[S + 2 * i - 2], j[S + 2 * i - 1], j[T + 2 * i], j[T + 2 * i + 1]);
+        e.quadTo(j[S + 6], j[S + 7], j[R], j[R + 1]);
+        // 熔岩筋络：从腕出发，沿着指骨之间的方向流向翅缘；翼根再来两道
+        Path v = wVein;
+        v.rewind();
+        for (int i = 0; i < 4; i++) {
+            float ax = j[T + 2 * i], ay = j[T + 2 * i + 1];
+            float bx = i < 3 ? j[T + 2 * i + 2] : j[R], by = i < 3 ? j[T + 2 * i + 3] : j[R + 1];
+            float tx = (ax + bx) * 0.5f, ty = (ay + by) * 0.5f;
+            float sx0 = j[S + 2 * i], sy0 = j[S + 2 * i + 1];
+            v.moveTo(lerp(wx, tx, 0.22f), lerp(wy, ty, 0.22f));
+            v.quadTo(lerp(wx, sx0, 0.62f), lerp(wy, sy0, 0.62f) + 5, lerp(tx, sx0, 0.55f), lerp(ty, sy0, 0.55f));
+        }
+        v.moveTo(ex * 0.3f, ey * 0.3f + 8);
+        v.quadTo(lerp(ex, j[R], 0.5f) + 8, lerp(ey, j[R + 1], 0.35f), lerp(wx, j[S + 6], 0.55f), lerp(wy, j[S + 7], 0.55f));
+        v.moveTo(j[R] * 0.3f, j[R + 1] * 0.3f);
+        v.quadTo(lerp(j[R], ex, 0.5f) + 10, lerp(j[R + 1], ey, 0.5f) + 8, lerp(j[S + 4], j[S + 6], 0.5f), lerp(j[S + 5], j[S + 7], 0.5f));
+        // 骨头
+        Path ab = wArm;
+        ab.rewind();
+        ab.moveTo(0, 0);
+        ab.lineTo(ex, ey);
+        ab.lineTo(wx, wy);
+        Path fb = wFinger;
+        fb.rewind();
+        for (int i = 0; i < 4; i++) {
+            fb.moveTo(wx, wy);
+            fb.lineTo(j[T + 2 * i], j[T + 2 * i + 1]);
+        }
+        // 折痕：间隔着的两块翼面压暗
+        Path fo = wFold;
+        fo.rewind();
+        for (int i = 1; i < 4; i += 2) {
+            int n = i + 1 > 3 ? 3 : i + 1;
+            fo.moveTo(wx, wy);
+            fo.lineTo(j[T + 2 * i], j[T + 2 * i + 1]);
+            fo.quadTo(j[S + 2 * i], j[S + 2 * i + 1], j[T + 2 * n], j[T + 2 * n + 1]);
+            fo.close();
+        }
+        // 腕爪（沿前臂方向向前挑）和肘刺（沿上臂方向）：以骨头的方向为基准，随拍动转
+        float ux = wx - ex, uy = wy - ey, ul = (float) Math.sqrt(ux * ux + uy * uy);
+        if (ul < 1e-3f) ul = 1;
+        ux /= ul;
+        uy /= ul;
+        spike(wClaw, wx, wy, ux, uy, -3, -1, 1, -13, 12, -21, 6, -9, 4, 2);
+        float vx = ex, vy = ey, vl = (float) Math.sqrt(vx * vx + vy * vy);
+        if (vl < 1e-3f) vl = 1;
+        vx /= vl;
+        vy /= vl;
+        spike(wElbow, ex, ey, vx, vy, -4, -1, -1, -11, 5, -20, 4, -8, 5, 1);
+        // 点亮：往下压的时候翼膜更亮（迎着光），上提时偏暗
+        wPower = DragonWing.power(ph);
+        wLit = 0.84f + 0.16f * wPower;
+    }
+
+    /** 以 (ox, oy) 为原点、(ux, uy) 为 x 轴（“向外”），n = (uy, -ux) 为“向前/向上”的法线，画一个尖刺：原图 (dx, dy) 里 dy 为负 = 朝上 */
+    private static void spike(Path path, float ox, float oy, float ux, float uy, float x0, float y0, float x1, float y1, float x2, float y2, float x3, float y3, float x4, float y4) {
+        float nx = uy, ny = -ux;
+        path.rewind();
+        path.moveTo(ox + ux * x0 + nx * -y0, oy + uy * x0 + ny * -y0);
+        path.quadTo(ox + ux * (x1 + 4) + nx * -y1, oy + uy * (x1 + 4) + ny * -y1, ox + ux * x2 + nx * -y2, oy + uy * x2 + ny * -y2);
+        path.quadTo(ox + ux * x3 + nx * -y3, oy + uy * x3 + ny * -y3, ox + ux * x4 + nx * -y4, oy + uy * x4 + ny * -y4);
+        path.close();
+    }
+
+    private void wing(int s, float x, float y, float t, boolean shadow) {
         Canvas c = p.c;
-        float cosPh = (float) Math.cos(ph), sinPh = (float) Math.sin(ph);
-        float span = 0.72f + 0.28f * cosPh;
-        float sweep = 0.2f * sinPh - 0.08f;
+        float[] j = wj;
         c.save();
         c.translate(x, y);
-        c.scale(s * span * WING_K, WING_K * (1 + 0.06f * sinPh));
-        c.rotate(deg(sweep));
+        c.scale(s * WING_K, WING_K);
         if (shadow) {
-            p.fill(wingMemPath, 0x2e000000);
+            p.fill(wMem, 0x2e000000);
             c.restore();
             return;
         }
         if (membrane == null)
-            membrane = Grad.linear(0, 0, 128, 0, new int[]{0xf20e0408, 0xf0340a12, 0xeb8a2418, 0xe6e8601f}, new float[]{0, 0.4f, 0.78f, 1});
-        // 翅膀往下扇（迎着光）的时候亮一点
-        float lit = 0.86f + 0.14f * cosPh;
-        // 翅缘外一圈暗红的辉光，翼膜本体，再叠两块更暗的折面
-        p.stroke(wingMemPath, Pen.rgba(0xff5a14, 0.28f * lit), 6.5f);
-        p.fillShader(wingMemPath, membrane, lit);
-        p.fill(wingFoldPath, 0x40000000);
-        p.stroke(wingMemPath, INK, 2.5f);
-        // 熔岩筋络：外圈光晕 + 亮芯
-        p.stroke(wingVeinPath, Pen.rgba(0xff6a1a, 0.38f * lit), 3.2f);
-        p.stroke(wingVeinPath, Pen.rgba(0xffc060, 0.82f * lit), 1.1f);
-        // 翅缘烧得发亮：一条细亮线沿着凹凸的翅缘走
-        p.stroke(wingEdgePath, Pen.rgba(0xffa040, 0.9f * lit), 1.4f);
-        // 骨头：肩肘腕粗、指骨细，黑曜石色，上沿一线暖光
-        p.stroke(wingArmPath, INK, 6f);
-        p.stroke(wingArmPath, OBS2, 3.2f);
-        p.stroke(wingArmPath, Pen.rgba(0xff8a34, 0.7f), 0.9f);
-        p.stroke(wingFingerPath, INK, 3.8f);
-        p.stroke(wingFingerPath, OBS2, 1.8f);
-        // 肘刺 / 腕爪：象牙色，根部发暗
-        p.fillInk(wingElbowPath, 0xffd8c08a, 1.3f);
-        p.fillInk(wingClawPath, 0xffeedcae, 1.4f);
-        // 翼尖的火苗（比以前小一点，更像火星）
+            membrane = Grad.linear(0, 0, 130, 0, new int[]{0xf2a8101c, 0xf0dc1c22, 0xf0ff5a1c, 0xf2ffb42a}, new float[]{0, 0.38f, 0.74f, 1});
+        float lit = wLit, pw = wPower;
+        // 下压时翼尖拖出的光弧：把前两根指骨的翼尖在过去几个相位的位置连成一道渐隐的弧
+        if (pw > 0.15f) {
+            for (int f = 0; f < 2; f++) {
+                float px = j[DragonWing.O_TIP + 2 * f], py = j[DragonWing.O_TIP + 2 * f + 1];
+                for (int k = 1; k <= 4; k++) {
+                    DragonWing.solve(phNow - 0.17f * k, wt);
+                    float qx = wt[DragonWing.O_TIP + 2 * f], qy = wt[DragonWing.O_TIP + 2 * f + 1];
+                    float a = pw * (1 - (k - 1) * 0.24f);
+                    p.stroke.setColor(Pen.rgba(0xfff0b0, 0.55f * a));
+                    p.stroke.setStrokeWidth((5.5f - k) * (f == 0 ? 1f : 0.7f));
+                    c.drawLine(px, py, qx, qy, p.stroke);
+                    p.stroke.setColor(Pen.rgba(0xffffff, 0.8f * a));
+                    p.stroke.setStrokeWidth(1.4f);
+                    c.drawLine(px, py, qx, qy, p.stroke);
+                    px = qx;
+                    py = qy;
+                }
+            }
+        }
+        // 翅缘外一圈辉光，翼膜本体，再叠两块更暗的折面
+        p.stroke(wMem, Pen.rgba(0xff7a1a, 0.34f * lit), 6.5f);
+        p.fillShader(wMem, membrane, lit);
+        p.fill(wFold, 0x3a50000a);
+        p.stroke(wMem, INK, 2.5f);
+        // 熔岩筋络：外圈光晕 + 亮芯（金黄）
+        p.stroke(wVein, Pen.rgba(0xffa020, 0.45f * lit), 3.2f);
+        p.stroke(wVein, Pen.rgba(0xffe890, 0.9f * lit), 1.1f);
+        // 翅缘烧得发亮
+        p.stroke(wEdge, Pen.rgba(0xffd060, 0.95f * lit), 1.5f);
+        // 骨头：肩肘腕粗、指骨细，上沿一线暖光
+        p.stroke(wArm, INK, 6f);
+        p.stroke(wArm, OBS1, 3.2f);
+        p.stroke(wArm, Pen.rgba(0xffc060, 0.85f), 0.9f);
+        p.stroke(wFinger, INK, 3.8f);
+        p.stroke(wFinger, OBS2, 1.8f);
+        // 肘刺 / 腕爪：象牙金色
+        p.fillInk(wElbow, 0xffffe2a0, 1.3f);
+        p.fillInk(wClaw, 0xfffff0c0, 1.4f);
+        // 翼尖的火苗：下压时更大更亮
         for (int i = 0; i < 4; i++) {
             float fl = 0.6f + 0.4f * (float) Math.sin(t * 19 + i * 1.9f + s);
-            p.circle(TIPS[i][0], TIPS[i][1], 2.2f + 1.5f * fl, Pen.rgba(0xff9a2a, 0.8f));
-            p.circle(TIPS[i][0], TIPS[i][1], 1.1f + 0.8f * fl, 0xfffff0b0);
+            float tx = j[DragonWing.O_TIP + 2 * i], ty = j[DragonWing.O_TIP + 2 * i + 1];
+            p.circle(tx, ty, (2.2f + 1.5f * fl) * (1 + 0.5f * pw), Pen.rgba(0xffb02a, 0.85f));
+            p.circle(tx, ty, (1.1f + 0.8f * fl) * (1 + 0.4f * pw), 0xfffff0b0);
         }
         c.restore();
     }
@@ -637,8 +669,8 @@ final class DragonArt {
 
         // 犄角与腮刺：双侧合并为预构建静态路径，一次提交双侧。角从根部的黑曜石渐变到尖端的象牙金
         if (hornGrad == null)
-            hornGrad = Grad.linear(0, -14, 0, 38, new int[]{0xff1c0a10, 0xff52281c, 0xffe0b868, 0xfffff0c8}, new float[]{0, 0.45f, 0.85f, 1});
-        p.fillInk(headSubHorns, 0xff3a1a1c, 1.4f);
+            hornGrad = Grad.linear(0, -14, 0, 38, new int[]{0xff8a0c1a, 0xffd8501c, 0xffffc860, 0xfffff4d0}, new float[]{0, 0.45f, 0.85f, 1});
+        p.fillInk(headSubHorns, 0xffa8200e, 1.4f);
         p.fillShader(headMainHorns, hornGrad, 1);
         p.stroke(headMainHorns, INK, 1.9f);
         p.stroke(headHornRidges, 0xb0100408, 1.2f);
@@ -646,7 +678,7 @@ final class DragonArt {
 
         // 头骨：楔形的黑曜石，前方的火把吻部和颊上沿照亮（径向渐变的亮心偏前），上沿再压一圈轮廓光
         if (skullGrad == null)
-            skullGrad = Grad.radial(0, 0, 1, new int[]{0xfff08a40, 0xffd8482a, 0xff8a2420, 0xff2a0c12}, new float[]{0, 0.3f, 0.62f, 1});
+            skullGrad = Grad.radial(0, 0, 1, new int[]{0xfffff0a0, 0xffff7a2a, 0xffe02a1e, 0xff8a0c1a}, new float[]{0, 0.3f, 0.62f, 1});
         Grad.place(skullGrad, 0, -42, 40, 40);
         p.fillShader(headSkull, skullGrad, 1);
         c.save();
