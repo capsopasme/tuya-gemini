@@ -5,6 +5,7 @@ import android.content.Context;
 import android.graphics.Canvas;
 import android.graphics.Point;
 import android.graphics.Rect;
+import android.os.Build;
 import android.util.Log;
 import android.view.Choreographer;
 import android.view.DisplayCutout;
@@ -202,22 +203,28 @@ final class GameView extends View implements Choreographer.FrameCallback {
             }
         }
         float[] corners = new float[6];
-        RoundedCorner tl = in.getRoundedCorner(RoundedCorner.POSITION_TOP_LEFT);
-        RoundedCorner tr = in.getRoundedCorner(RoundedCorner.POSITION_TOP_RIGHT);
-        if (tl != null && tl.getRadius() > 0) {
-            Point c = tl.getCenter();
-            corners[0] = c.x - loc[0];
-            corners[1] = c.y - loc[1];
-            corners[2] = tl.getRadius();
-        }
-        if (tr != null && tr.getRadius() > 0) {
-            Point c = tr.getCenter();
-            corners[3] = c.x - loc[0];
-            corners[4] = c.y - loc[1];
-            corners[5] = tr.getRadius();
-        }
+        if (Build.VERSION.SDK_INT >= 31) Api31.readCorners(in, loc, corners);
         scene.setInsets(cuts, corners);
         poke();
+    }
+
+    private static final class Api31 {
+        static void readCorners(WindowInsets in, int[] loc, float[] corners) {
+            RoundedCorner tl = in.getRoundedCorner(RoundedCorner.POSITION_TOP_LEFT);
+            RoundedCorner tr = in.getRoundedCorner(RoundedCorner.POSITION_TOP_RIGHT);
+            if (tl != null && tl.getRadius() > 0) {
+                Point c = tl.getCenter();
+                corners[0] = c.x - loc[0];
+                corners[1] = c.y - loc[1];
+                corners[2] = tl.getRadius();
+            }
+            if (tr != null && tr.getRadius() > 0) {
+                Point c = tr.getCenter();
+                corners[3] = c.x - loc[0];
+                corners[4] = c.y - loc[1];
+                corners[5] = tr.getRadius();
+            }
+        }
     }
 
     @Override

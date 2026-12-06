@@ -11,8 +11,8 @@ android {
 
     defaultConfig {
         applicationId 'io.github.capsopasme.tuya'
-        // 3D 主角用的 AGSL 着色器需要 Android 13（API 33）；12 上自动退回 2D 主角
-        minSdk 31
+        // 3D 主角用的 AGSL 着色器需要 Android 13（API 33）；低版本自动退回 2D 主角与传统震动/窗口分支
+        minSdk 28
         targetSdk 35
         versionCode appVersionCode
         versionName appVersionName

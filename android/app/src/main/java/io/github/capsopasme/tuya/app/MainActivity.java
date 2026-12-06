@@ -14,6 +14,7 @@ import android.os.Handler;
 import android.os.HandlerThread;
 import android.view.Display;
 import android.view.FrameMetrics;
+import android.view.View;
 import android.view.Window;
 import android.view.WindowInsets;
 import android.view.WindowInsetsController;
@@ -38,17 +39,75 @@ public final class MainActivity extends Activity implements SensorEventListener,
     private HandlerThread sensorThread;
     private Handler sensorHandler;
     private int wantHz = 120;
-    private OnBackInvokedCallback backCb;
+    private Object backCb;
     private volatile float cachedHz;
+
+    private static final class Api30 {
+        static void setDecorFits(Window w) {
+            w.setDecorFitsSystemWindows(false);
+        }
+
+        static void hideBars(Window w) {
+            WindowInsetsController c = w.getInsetsController();
+            if (c != null) {
+                c.hide(WindowInsets.Type.systemBars());
+                c.setSystemBarsBehavior(WindowInsetsController.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE);
+            }
+        }
+
+        static Display display(Activity a) {
+            return a.getDisplay();
+        }
+    }
+
+    private static final class Api33 {
+        static Object registerBack(Activity a, GameView v) {
+            OnBackInvokedCallback cb = () -> {
+                if (!v.onBack()) a.finish();
+            };
+            a.getOnBackInvokedDispatcher().registerOnBackInvokedCallback(OnBackInvokedDispatcher.PRIORITY_DEFAULT, cb);
+            return cb;
+        }
+
+        static void unregisterBack(Activity a, Object cb) {
+            a.getOnBackInvokedDispatcher().unregisterOnBackInvokedCallback((OnBackInvokedCallback) cb);
+        }
+    }
+
+    private static final class Api35 {
+        static void setRate(GameView v, Window w, int hz) {
+            v.setRequestedFrameRate(hz);
+            w.setFrameRatePowerSavingsBalanced(hz <= 61);
+        }
+    }
+
+    @SuppressWarnings("deprecation")
+    private static void legacySystemUi(Window w) {
+        w.getDecorView().setSystemUiVisibility(
+                View.SYSTEM_UI_FLAG_LAYOUT_STABLE
+                        | View.SYSTEM_UI_FLAG_LAYOUT_HIDE_NAVIGATION
+                        | View.SYSTEM_UI_FLAG_LAYOUT_FULLSCREEN
+                        | View.SYSTEM_UI_FLAG_HIDE_NAVIGATION
+                        | View.SYSTEM_UI_FLAG_FULLSCREEN
+                        | View.SYSTEM_UI_FLAG_IMMERSIVE_STICKY);
+    }
+
+    @SuppressWarnings("deprecation")
+    private Display display() {
+        return Build.VERSION.SDK_INT >= 30 ? Api30.display(this) : getWindowManager().getDefaultDisplay();
+    }
 
     @Override
     protected void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
         Window w = getWindow();
         w.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
-        w.setDecorFitsSystemWindows(false);
+        if (Build.VERSION.SDK_INT >= 30) Api30.setDecorFits(w);
+        else legacySystemUi(w);
         WindowManager.LayoutParams lp = w.getAttributes();
-        lp.layoutInDisplayCutoutMode = WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_ALWAYS;
+        lp.layoutInDisplayCutoutMode = Build.VERSION.SDK_INT >= 30
+                ? WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_ALWAYS
+                : WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_SHORT_EDGES;
         w.setAttributes(lp);
 
         store = new Store(this);
@@ -78,12 +137,7 @@ public final class MainActivity extends Activity implements SensorEventListener,
             view.poke();
         });
 
-        if (Build.VERSION.SDK_INT >= 33) {
-            backCb = () -> {
-                if (!view.onBack()) finish();
-            };
-            getOnBackInvokedDispatcher().registerOnBackInvokedCallback(OnBackInvokedDispatcher.PRIORITY_DEFAULT, backCb);
-        }
+        if (Build.VERSION.SDK_INT >= 33) backCb = Api33.registerBack(this, view);
         handleIntent(getIntent());
     }
 
@@ -108,11 +162,8 @@ public final class MainActivity extends Activity implements SensorEventListener,
     public void onWindowFocusChanged(boolean hasFocus) {
         super.onWindowFocusChanged(hasFocus);
         if (hasFocus) {
-            WindowInsetsController c = getWindow().getInsetsController();
-            if (c != null) {
-                c.hide(WindowInsets.Type.systemBars());
-                c.setSystemBarsBehavior(WindowInsetsController.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE);
-            }
+            if (Build.VERSION.SDK_INT >= 30) Api30.hideBars(getWindow());
+            else legacySystemUi(getWindow());
             view.syncClock();
             view.tilt.snap();
             view.poke();
@@ -145,7 +196,7 @@ public final class MainActivity extends Activity implements SensorEventListener,
 
     @Override
     protected void onDestroy() {
-        if (Build.VERSION.SDK_INT >= 33 && backCb != null) getOnBackInvokedDispatcher().unregisterOnBackInvokedCallback(backCb);
+        if (Build.VERSION.SDK_INT >= 33 && backCb != null) Api33.unregisterBack(this, backCb);
         setPerfListening(false);
         hap.cancel();
         sfx.release();
@@ -219,7 +270,7 @@ public final class MainActivity extends Activity implements SensorEventListener,
         WindowManager.LayoutParams lp = w.getAttributes();
         lp.preferredRefreshRate = hz;
         try {
-            Display d = getDisplay();
+            Display d = display();
             if (d != null) {
                 Display.Mode cur = d.getMode();
                 Display.Mode best = null;
@@ -236,8 +287,7 @@ public final class MainActivity extends Activity implements SensorEventListener,
         // 这个游戏全程靠倾斜、几乎不碰屏幕，所以让画面明确投 hz，并在 120 档关掉窗口的省电降帧
         if (Build.VERSION.SDK_INT >= 35 && view != null) {
             try {
-                view.setRequestedFrameRate(hz);
-                w.setFrameRatePowerSavingsBalanced(hz <= 61);
+                Api35.setRate(view, w, hz);
             } catch (RuntimeException ignored) {
             }
         }
@@ -249,7 +299,7 @@ public final class MainActivity extends Activity implements SensorEventListener,
     }
 
     private void updateDisplayHz() {
-        Display d = getDisplay();
+        Display d = display();
         if (d != null) cachedHz = d.getRefreshRate();
     }
 
@@ -269,13 +319,13 @@ public final class MainActivity extends Activity implements SensorEventListener,
 
     @Override
     public void onDisplayChanged(int displayId) {
-        Display d = getDisplay();
+        Display d = display();
         if (d != null && d.getDisplayId() == displayId) cachedHz = d.getRefreshRate();
     }
 
     @Override
     public String hzInfo() {
-        Display d = getDisplay();
+        Display d = display();
         if (d == null) return "屏幕 ?";
         float max = 0;
         for (Display.Mode m : d.getSupportedModes()) max = Math.max(max, m.getRefreshRate());

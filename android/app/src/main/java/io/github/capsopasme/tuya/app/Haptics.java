@@ -1,6 +1,7 @@
 package io.github.capsopasme.tuya.app;
 
 import android.content.Context;
+import android.os.Build;
 import android.os.SystemClock;
 import android.os.VibrationEffect;
 import android.os.Vibrator;
@@ -79,11 +80,38 @@ final class Haptics {
     private Cue pending;
     private Cue lastPlayed;
 
+    @SuppressWarnings("deprecation")
+    private static Vibrator legacyVibrator(Context ctx) {
+        return (Vibrator) ctx.getSystemService(Context.VIBRATOR_SERVICE);
+    }
+
+    private static final class Api31 {
+        static Vibrator vibrator(Context ctx) {
+            VibratorManager vm = (VibratorManager) ctx.getSystemService(Context.VIBRATOR_MANAGER_SERVICE);
+            return vm != null ? vm.getDefaultVibrator() : null;
+        }
+    }
+
+    private static final class Api30 {
+        static int[] effectsSupported(Vibrator v, int[] ids) {
+            return v.areEffectsSupported(ids);
+        }
+
+        static boolean allPrimitivesSupported(Vibrator v, int[] ids) {
+            return v.areAllPrimitivesSupported(ids);
+        }
+
+        static VibrationEffect compose(int[] prim) {
+            VibrationEffect.Composition comp = VibrationEffect.startComposition();
+            for (int i = 0; i + 2 < prim.length; i += 3) comp.addPrimitive(prim[i], prim[i + 1] / 100f, prim[i + 2]);
+            return comp.compose();
+        }
+    }
+
     Haptics(Context ctx) {
         Vibrator v = null;
         try {
-            VibratorManager vm = (VibratorManager) ctx.getSystemService(Context.VIBRATOR_MANAGER_SERVICE);
-            if (vm != null) v = vm.getDefaultVibrator();
+            v = Build.VERSION.SDK_INT >= 31 ? Api31.vibrator(ctx) : legacyVibrator(ctx);
         } catch (RuntimeException e) {
             Log.w(TAG, "取不到振动器", e);
         }
@@ -102,31 +130,33 @@ final class Haptics {
 
     private void init() {
         define();
-        // 轻“点”用系统预设：先问一下设备支不支持（支持的才用）
-        try {
-            int[] ids = {VibrationEffect.EFFECT_TICK, VibrationEffect.EFFECT_CLICK, VibrationEffect.EFFECT_HEAVY_CLICK};
-            int[] ok = vib.areEffectsSupported(ids);
-            boolean tick = ok.length > 0 && ok[0] == Vibrator.VIBRATION_EFFECT_SUPPORT_YES;
-            boolean click = ok.length > 1 && ok[1] == Vibrator.VIBRATION_EFFECT_SUPPORT_YES;
-            boolean heavy = ok.length > 2 && ok[2] == Vibrator.VIBRATION_EFFECT_SUPPORT_YES;
-            for (Cue c : all()) {
-                if (c == null) continue;
-                c.usePredefined = c.predefined == VibrationEffect.EFFECT_TICK ? tick : c.predefined == VibrationEffect.EFFECT_CLICK ? click
-                        : c.predefined == VibrationEffect.EFFECT_HEAVY_CLICK && heavy;
+        // 轻“点”用系统预设：API 30+ 先问设备是否支持；API 29 也可用默认波形或预设（不查支持表直接走波形更稳）
+        if (Build.VERSION.SDK_INT >= 30) {
+            try {
+                int[] ids = {VibrationEffect.EFFECT_TICK, VibrationEffect.EFFECT_CLICK, VibrationEffect.EFFECT_HEAVY_CLICK};
+                int[] ok = Api30.effectsSupported(vib, ids);
+                boolean tick = ok.length > 0 && ok[0] == Vibrator.VIBRATION_EFFECT_SUPPORT_YES;
+                boolean click = ok.length > 1 && ok[1] == Vibrator.VIBRATION_EFFECT_SUPPORT_YES;
+                boolean heavy = ok.length > 2 && ok[2] == Vibrator.VIBRATION_EFFECT_SUPPORT_YES;
+                for (Cue c : all()) {
+                    if (c == null) continue;
+                    c.usePredefined = c.predefined == VibrationEffect.EFFECT_TICK ? tick : c.predefined == VibrationEffect.EFFECT_CLICK ? click
+                            : c.predefined == VibrationEffect.EFFECT_HEAVY_CLICK && heavy;
+                }
+            } catch (RuntimeException e) {
+                Log.w(TAG, "查询预设震动失败，用波形", e);
             }
-        } catch (RuntimeException e) {
-            Log.w(TAG, "查询预设震动失败，用波形", e);
-        }
-        // 原生震动原语：整串都支持才用
-        try {
-            for (Cue c : all()) {
-                if (c == null || c.prim == null) continue;
-                int[] ids = new int[c.prim.length / 3];
-                for (int i = 0; i < ids.length; i++) ids[i] = c.prim[i * 3];
-                c.usePrim = vib.areAllPrimitivesSupported(ids);
+            // 原生震动原语：整串都支持才用
+            try {
+                for (Cue c : all()) {
+                    if (c == null || c.prim == null) continue;
+                    int[] ids = new int[c.prim.length / 3];
+                    for (int i = 0; i < ids.length; i++) ids[i] = c.prim[i * 3];
+                    c.usePrim = Api30.allPrimitivesSupported(vib, ids);
+                }
+            } catch (RuntimeException e) {
+                Log.w(TAG, "查询震动原语失败，用波形", e);
             }
-        } catch (RuntimeException e) {
-            Log.w(TAG, "查询震动原语失败，用波形", e);
         }
         for (Cue c : all()) if (c != null) c.effect = build(c);
     }
@@ -343,17 +373,15 @@ final class Haptics {
     }
 
     private VibrationEffect build(Cue c) {
-        if (c.usePrim && c.prim != null) {
+        if (Build.VERSION.SDK_INT >= 30 && c.usePrim && c.prim != null) {
             try {
-                VibrationEffect.Composition comp = VibrationEffect.startComposition();
-                for (int i = 0; i + 2 < c.prim.length; i += 3) comp.addPrimitive(c.prim[i], c.prim[i + 1] / 100f, c.prim[i + 2]);
-                return comp.compose();
+                return Api30.compose(c.prim);
             } catch (RuntimeException e) {
                 Log.w(TAG, "生成原语震动失败，改用波形", e);
             }
         }
         try {
-            if (c.usePredefined && c.ms.length == 1) return VibrationEffect.createPredefined(c.predefined);
+            if (Build.VERSION.SDK_INT >= 29 && c.usePredefined && c.ms.length == 1) return VibrationEffect.createPredefined(c.predefined);
             if (ampControl) {
                 // 带振幅的波形；最后一段不循环
                 return VibrationEffect.createWaveform(c.ms, c.amp, -1);
